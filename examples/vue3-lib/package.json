@@ -20,13 +20,13 @@
     "build:lib": "ikaros build -m master"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=24.0.0"
   },
   "devDependencies": {
     "@ikaros-cli/ikaros": "workspace:*",
     "@ikaros-cli/plugin-vue": "workspace:*",
-    "sass-embedded": "^1.104.1",
-    "vue": "^3.5.43"
+    "sass-embedded": "^1.107.1",
+    "vue": "^3.5.44"
   },
   "peerDependencies": {
     "vue": "^3.5.0"

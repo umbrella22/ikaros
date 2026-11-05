@@ -2,62 +2,104 @@ name: Release
 
 on:
   push:
-    branches: [master]
+    tags:
+      - '@ikaros-cli/**'
+
+permissions:
+  contents: read
+  actions: write
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release-please:
-    name: Open release PR / cut tag
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    outputs:
-      releases_created: ${{ steps.release.outputs.releases_created }}
-      paths_released: ${{ steps.release.outputs.paths_released }}
-      release_outputs: ${{ toJSON(steps.release.outputs) }}
-    steps:
-      - uses: googleapis/release-please-action@v5
-        id: release
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          config-file: .github/release-please-config.json
-          manifest-file: .github/release-please-manifest.json
-
-  publish:
-    name: Start npm publication
-    needs: release-please
-    if: needs.release-please.outputs.releases_created == 'true'
+  dispatch-publish:
+    name: Dispatch npm publication
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      actions: write
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        path: ${{ fromJSON(needs.release-please.outputs.paths_released) }}
     steps:
-      # A separate run keeps the OIDC workflow identity set to rescue.yml.
+      - name: Checkout tag
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve package from tag
+        id: pkg
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
+          import { join } from 'node:path'
+
+          const tag = process.env.RELEASE_TAG
+          const candidates = []
+
+          for (const root of ['packages', 'packages/contrlibs']) {
+            for (const entry of readdirSync(root, { withFileTypes: true })) {
+              if (!entry.isDirectory()) continue
+
+              const packagePath = join(root, entry.name)
+              try {
+                const pkg = JSON.parse(
+                  readFileSync(join(packagePath, 'package.json'), 'utf8'),
+                )
+                if (!pkg.private && pkg.name && pkg.version) {
+                  candidates.push({
+                    path: packagePath,
+                    name: pkg.name,
+                    version: pkg.version,
+                  })
+                }
+              } catch {
+                // 不是包目录或没有可解析的 package.json，跳过。
+              }
+            }
+          }
+
+          const matches = candidates.filter(
+            (pkg) => `${pkg.name}@v${pkg.version}` === tag,
+          )
+          if (matches.length !== 1) {
+            const found = matches.map((pkg) => pkg.name).join(', ') || 'none'
+            throw new Error(
+              `Tag ${tag} must match exactly one package (found: ${found}). ` +
+                'Expected <package-name>@v<package.json version>.',
+            )
+          }
+
+          const [pkg] = matches
+          appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            [
+              `package_path=${pkg.path}`,
+              `package_name=${pkg.name}`,
+              `package_version=${pkg.version}`,
+              '',
+            ].join('\n'),
+          )
+          NODE
+
       - name: Start trusted publishing workflow
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          WORKFLOW_REF: ${{ github.ref_name }}
-          PACKAGE_PATH: ${{ matrix.path }}
-          RELEASE_TAG: ${{ fromJSON(needs.release-please.outputs.release_outputs)[format('{0}--tag_name', matrix.path)] }}
+          WORKFLOW_REF: ${{ github.event.repository.default_branch }}
+          PACKAGE_PATH: ${{ steps.pkg.outputs.package_path }}
+          PACKAGE_NAME: ${{ steps.pkg.outputs.package_name }}
+          PACKAGE_VERSION: ${{ steps.pkg.outputs.package_version }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if [[ -z "$RELEASE_TAG" ]]; then
-            echo "No release tag was returned for ${PACKAGE_PATH}." >&2
-            exit 1
-          fi
           gh workflow run rescue.yml \
             --ref "$WORKFLOW_REF" \
             -f package_path="$PACKAGE_PATH" \
             -f tag_name="$RELEASE_TAG" \
             -f frozen_lockfile=true
-          printf 'Publication of %s from %s was dispatched to Rescue Publish. Check that workflow run for the npm publication result.\n' \
-            "$RELEASE_TAG" "$PACKAGE_PATH" >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            printf 'Tag %s matched %s@%s at %s.\n' \
+              "$RELEASE_TAG" "$PACKAGE_NAME" "$PACKAGE_VERSION" "$PACKAGE_PATH"
+            printf 'Publication was dispatched to Rescue Publish; check that workflow run for the npm result.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 {
   "name": "@ikaros-cli/ikaros-platform-desktop-client",
-  "version": "3.3.1",
+  "version": "3.5.0",
   "type": "module",
   "description": "Optional desktopClient (Electron) platform runner for @ikaros-cli/ikaros",
   "publishConfig": {
@@ -31,16 +31,16 @@
     "test": "vitest run"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=24.0.0"
   },
   "peerDependencies": {
     "@ikaros-cli/ikaros": "^3.0.0"
   },
   "devDependencies": {
     "@ikaros-cli/ikaros": "workspace:*",
-    "vitest": "^5.0.1"
+    "vitest": "^5.1.0"
   },
   "dependencies": {
-    "@rspack/core": "^2.2.6"
+    "@rspack/core": "^2.3.1"
   }
 }

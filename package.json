@@ -3,7 +3,7 @@
   "description": "ikaros-infra",
   "packageManager": "pnpm@11.27.1",
   "engines": {
-    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+    "node": "^24.0.0 || >=26.0.0"
   },
   "scripts": {
     "preinstall": "npx only-allow pnpm",
@@ -17,10 +17,10 @@
   "devDependencies": {
     "@ikaros-cli/eslint-plugin": "workspace:*",
     "@ikaros-cli/prettier-config": "workspace:*",
-    "@types/node": "^22.20.4",
-    "eslint": "^10.11.0",
-    "prettier": "^3.9.8",
-    "tsdown": "^0.23.0",
+    "@types/node": "^24.19.2",
+    "eslint": "^10.14.0",
+    "prettier": "^3.9.10",
+    "tsdown": "^0.23.5",
     "typescript": "^7.0.2"
   }
 }
