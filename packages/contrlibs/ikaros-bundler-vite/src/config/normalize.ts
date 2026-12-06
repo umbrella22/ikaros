@@ -2,7 +2,7 @@ import { relative } from 'node:path'
 import type { ServerOptions as HttpsServerOptions } from 'node:https'
 import type { PluginOption, ProxyOptions } from 'vite'
 
-import type { NormalizedConfig } from '../types'
+import type { ViteBuildPlan } from './vite-build-plan'
 
 const VITE_DEFAULT_EXTENSIONS = [
   '.mjs',
@@ -105,30 +105,28 @@ export const sanitizeViteExtensions = (
 /**
  * 解析输出目录路径
  */
-export const getOutDirPath = (params: {
-  config: NormalizedConfig
-  resolveContext: (...paths: string[]) => string
-}): string => {
-  const { config, resolveContext } = params
-  const outDirName = config.build.outDirName
-
-  if (config.isElectron) {
-    return resolveContext('dist/electron/renderer')
+export function getOutDirPath(
+  plan: Pick<ViteBuildPlan, 'target' | 'electron'> & {
+    output: Pick<ViteBuildPlan['output'], 'dir'>
+  },
+  resolveContext: (...paths: string[]) => string,
+): string {
+  if (plan.target === 'electron-renderer') {
+    const customDir = plan.electron?.build?.outDir
+    return customDir
+      ? resolveContext(customDir, 'renderer')
+      : resolveContext('dist/electron/renderer')
   }
 
-  if (typeof outDirName === 'string' && outDirName) {
-    return resolveContext(outDirName)
-  }
-
-  return resolveContext('dist')
+  return resolveContext(plan.output.dir || 'dist')
 }
 
 /**
  * 解析多页应用的 Rollup input 配置
  */
 export const resolveRollupInput = (params: {
-  pages: NormalizedConfig['pages']
-  enablePages: NormalizedConfig['enablePages']
+  pages: ViteBuildPlan['entries']
+  enablePages: ViteBuildPlan['dev']['pages']
   context: string
 }): Record<string, string> | undefined => {
   const { pages, enablePages, context } = params
@@ -145,13 +143,15 @@ export const resolveRollupInput = (params: {
   }
 
   if (filtered.length === 1) {
-    const [[, page]] = filtered
-    if (isRootIndexHtml(page.html, context)) {
+    const [[name, page]] = filtered
+    if (isRootIndexHtml(page.html ?? `${name}.html`, context)) {
       return undefined
     }
   }
 
-  return Object.fromEntries(filtered.map(([name, page]) => [name, page.html]))
+  return Object.fromEntries(
+    filtered.map(([name, page]) => [name, page.html ?? `${name}.html`]),
+  )
 }
 
 /**
@@ -172,7 +172,10 @@ export const toViteProxy = (
         continue
       }
 
-      const { context, pathFilter, ...options } = item as Record<string, unknown>
+      const { context, pathFilter, ...options } = item as Record<
+        string,
+        unknown
+      >
       const rawContexts = pathFilter ?? context
       const contexts = Array.isArray(rawContexts) ? rawContexts : [rawContexts]
 

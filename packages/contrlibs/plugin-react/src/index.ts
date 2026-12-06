@@ -8,8 +8,11 @@ export type ReactPluginOptions = {
 
 type PlainRecord = Record<string, unknown>
 
-function isRendererPlan(plan: BuildPlan | undefined): boolean {
-  return plan?.target === 'web' || plan?.target === 'electron-renderer'
+function isRspackRenderer(plan?: BuildPlan): plan is BuildPlan {
+  return (
+    plan?.bundler === 'rspack' &&
+    (plan.target === 'web' || plan.target === 'electron-renderer')
+  )
 }
 
 function asPlainRecord(value: unknown): PlainRecord {
@@ -52,28 +55,58 @@ function mergeReactSwc(params: {
 export const react = (options: ReactPluginOptions = {}): IkarosPlugin => ({
   name: 'plugin-react',
   setup(api) {
-    const isDev = api.command === 'server'
     const refresh = options.refresh ?? true
 
-    api.modifyNormalizedConfig((config) => {
-      if (config.bundler !== 'rspack') return config
+    api.modifyBuildPlan((plan) => {
+      if (!isRspackRenderer(plan)) return
 
+      const rspack = plan.adapterOptions.rspack ?? {
+        plugins: [],
+        loaders: [],
+        experiments: {},
+        moduleFederation: [],
+        cdn: { modules: [] },
+        css: {},
+      }
       return {
-        ...config,
-        rspack: {
-          ...config.rspack,
-          swc: mergeReactSwc({
-            swc: config.rspack.swc,
-            isDev,
-            refresh,
-          }) as typeof config.rspack.swc,
+        ...plan,
+        source: {
+          ...plan.source,
+          define: { REACT_APP_ENABLE_DEVTOOLS: false, ...plan.source.define },
+        },
+        adapterOptions: {
+          ...plan.adapterOptions,
+          rspack: {
+            ...rspack,
+            swc: mergeReactSwc({
+              swc: rspack.swc,
+              isDev: plan.command === 'server',
+              refresh,
+            }),
+          },
         },
       }
     })
 
-    if (isDev && refresh) {
-      api.modifyRspackPlugins((plugins, { config, plan }) => {
-        if (config.bundler === 'rspack' && isRendererPlan(plan)) {
+    api.modifyRspackConfig((config, { plan }) => {
+      if (!isRspackRenderer(plan)) return
+      const noParse = config.module?.noParse
+      const reactProduction = /(react|react-dom|react-is)\.production\.min\.js$/
+      return {
+        ...config,
+        module: {
+          ...config.module,
+          noParse:
+            noParse === undefined
+              ? reactProduction
+              : [noParse, reactProduction].flat(),
+        },
+      }
+    })
+
+    if (refresh) {
+      api.modifyRspackPlugins((plugins, { plan }) => {
+        if (isRspackRenderer(plan) && plan.command === 'server') {
           plugins.append('react-refresh', new ReactRefreshRspackPlugin())
         }
       })

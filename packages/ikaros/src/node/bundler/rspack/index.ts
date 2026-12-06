@@ -1,9 +1,5 @@
 export { RspackAdapter } from './rspack-adapter'
 export { applyRspackSemanticHooks } from './apply-rspack-semantics'
-export {
-  createWebRspackConfig,
-  type CreateWebRspackConfigParams,
-} from './rspack-config-builder'
 export { createLibraryRspackConfigs } from './create-library-rspack-config'
 export {
   createElectronMainRspackConfig,
@@ -18,7 +14,6 @@ export { type BuildStatus as RspackBuildStatus } from '../types'
 export {
   CreateLoader,
   CreatePlugins,
-  CreateMpaAssets,
   BaseCreate,
   type Pages,
   type RspackExperiments,
@@ -32,4 +27,4 @@ export {
   type RspackSemanticOperation,
   type RspackSemanticRegistry,
 } from './semantic-registry'
-export { CreatePluginHelper, type PluginFactoryOptions } from './plugin-factory'
+export { CreatePluginHelper } from './plugin-factory'

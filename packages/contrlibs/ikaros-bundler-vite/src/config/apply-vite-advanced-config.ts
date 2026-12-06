@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from 'node:path'
 
 import { mergeConfig, type InlineConfig } from 'vite'
 
-import type { CreateConfigParams } from '../types'
+import type { ViteBuildPlan } from './vite-build-plan'
 
 /**
  * Keep ikaros semantics as the default, while allowing an explicit native
@@ -10,10 +10,10 @@ import type { CreateConfigParams } from '../types'
  */
 export const applyViteAdvancedConfig = (
   generatedConfig: InlineConfig,
-  params: Pick<CreateConfigParams, 'context' | 'config'>,
+  params: Pick<ViteBuildPlan, 'context' | 'adapterOptions'>,
 ): InlineConfig => {
-  const advancedConfig = params.config.vite?.config ?? {}
-  const configFile = params.config.vite?.configFile ?? false
+  const advancedConfig = params.adapterOptions.vite?.config ?? {}
+  const configFile = params.adapterOptions.vite?.configFile ?? false
   const mergedConfig = mergeConfig(
     generatedConfig,
     advancedConfig as InlineConfig,

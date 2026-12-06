@@ -16,6 +16,8 @@ vi.mock('../../src/node/shared/logger', () => ({
 
 import type { CompileContext } from '../../src/node/compile/compile-context'
 import { createBuildPlan } from '../../src/node/build-plan'
+import { CreateLoader, RspackAdapter } from '../../src/node/bundler/rspack'
+import { BROWSERSLIST } from '../../src/node/shared/constants'
 import type { IkarosPluginAPI } from '../../src/node/core/plugin-api'
 import { createPluginManager } from '../../src/node/core/plugin-manager'
 import type { NormalizedConfig } from '../../src/node/config/normalize-config'
@@ -394,6 +396,55 @@ describe('PluginManager', () => {
     expect(manager.getPluginNames()).toEqual(calls)
   })
 
+  it.each([
+    ['mobile', undefined, BROWSERSLIST.mobile.join(',')],
+    [undefined, 'Chrome >= 100', 'Chrome >= 100'],
+    ['mobile', 'Chrome >= 100', 'Chrome >= 100'],
+  ] as const)(
+    '计划钩子应应用设备预设与显式浏览器列表 (%s, %s)',
+    async (target, browserslist, expected) => {
+      const ctx = createCompileContext()
+      const config = createNormalizedConfig({
+        browserslist: BROWSERSLIST.pc.join(','),
+      })
+      const manager = createPluginManager({
+        compileContext: ctx,
+        plugins: [
+          {
+            name: 'browser-target',
+            setup(api) {
+              api.modifyBuildPlan((plan) => ({
+                ...plan,
+                ...(target ? { app: { target } } : {}),
+                ...(browserslist
+                  ? { source: { ...plan.source, browserslist } }
+                  : {}),
+              }))
+            },
+          },
+        ],
+      })
+      await manager.init()
+      await manager.applyNormalizedConfig(config)
+
+      const [plan] = await manager.applyBuildPlans([
+        createBuildPlan({
+          id: 'web',
+          command: 'build',
+          platform: 'web',
+          target: 'web',
+          context: ctx.context,
+          env: ctx.env,
+          config,
+        }),
+      ])
+      expect(plan.source.browserslist).toBe(expected)
+      expect(new RspackAdapter().createConfig(plan)).toMatchObject({
+        target: ['web', 'es2015', `browserslist:${expected}`],
+      })
+    },
+  )
+
   it('应拒绝 modifyBuildPlan 在最终集合中制造重复 plan id', async () => {
     const ctx = createCompileContext()
     const config = createNormalizedConfig()
@@ -450,6 +501,8 @@ describe('PluginManager', () => {
               rules.disable('asset:image')
             })
             api.modifyRspackPlugins((plugins) => {
+              expect(plugins.has('define:env')).toBe(false)
+              expect(plugins.has('config:plugin:0')).toBe(true)
               plugins.append('custom:plugin', { name: 'CustomPlugin' } as never)
               plugins.append('custom:plugin-array', [
                 { name: 'ArrayPluginA' },
@@ -463,35 +516,35 @@ describe('PluginManager', () => {
     await manager.init()
     await manager.applyNormalizedConfig(createNormalizedConfig())
 
+    const rawImageRule = {
+      test: /\.(png|svg)$/,
+      type: 'asset/resource',
+    } as const
+    const builtinRules = new CreateLoader({
+      env: 'development',
+      context: ctx.context,
+    }).createDefaultRules()
+    const nativePlugin = new (class UserDefinePlugin {
+      apply() {}
+    })()
     const config = await manager.applyBundlerConfig('rspack', {
-      module: {
-        rules: [
-          {
-            test: /\.m?js$/i,
-            loader: 'builtin:swc-loader',
-            exclude: /node_modules/,
-          },
-          {
-            test: /\.(png|svg)$/,
-            type: 'asset/resource',
-          },
-        ],
-      },
-      plugins: [],
+      module: { rules: [rawImageRule, ...builtinRules] },
+      plugins: [nativePlugin],
     })
 
-    expect(config.module?.rules).toHaveLength(1)
-    expect(config.module?.rules?.[0]).toMatchObject({
-      loader: 'builtin:swc-loader',
-      exclude: /vendor/,
-    })
-    const pluginNames = (config.plugins as Array<{ name?: string }>).map(
-      (plugin) => plugin.name,
+    expect(config.module.rules).toHaveLength(builtinRules.length)
+    expect(config.module.rules[0]).toBe(rawImageRule)
+    expect(config.module.rules).toContainEqual(
+      expect.objectContaining({
+        loader: 'builtin:swc-loader',
+        exclude: /vendor/,
+      }),
     )
-    expect(pluginNames).toEqual([
-      'CustomPlugin',
-      'ArrayPluginA',
-      'ArrayPluginB',
+    expect(config.plugins).toEqual([
+      nativePlugin,
+      { name: 'CustomPlugin' },
+      { name: 'ArrayPluginA' },
+      { name: 'ArrayPluginB' },
     ])
     expect(manager.getPluginTraces()).toEqual(
       expect.arrayContaining([

@@ -42,6 +42,30 @@ describe('createViteLibraryConfig', () => {
     )
   })
 
+  it('保留公开 helper 的 build.base、自定义路径解析和 configFile', () => {
+    const config = createViteLibraryConfig(
+      createMinimalParams({
+        command: 'build',
+        resolveContext: (...paths) => ['/custom', ...paths].join('/'),
+        config: {
+          base: '/web/',
+          build: { base: '/library/', outDirName: 'output' },
+          library: { entry: 'src/index.ts' },
+          vite: { configFile: 'vite.config.ts' },
+        },
+      }),
+    )
+
+    expect(config).toMatchObject({
+      base: '/library/',
+      configFile: '/test/project/vite.config.ts',
+      build: {
+        outDir: '/custom/output',
+        lib: { entry: '/custom/src/index.ts' },
+      },
+    })
+  })
+
   it('单入口默认 formats 应为 es + umd', () => {
     const config = createViteLibraryConfig(
       createMinimalParams({

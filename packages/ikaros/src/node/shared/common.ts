@@ -62,3 +62,23 @@ export function checkDependency(
     return false
   }
 }
+
+export function resolveFrameworkKind(params: {
+  isReact: boolean
+  isVue: boolean
+}): 'react' | 'vue' | 'mixed' | 'none' {
+  const { isReact, isVue } = params
+  if (isReact && isVue) {
+    return 'mixed'
+  }
+
+  if (isReact) {
+    return 'react'
+  }
+
+  if (isVue) {
+    return 'vue'
+  }
+
+  return 'none'
+}

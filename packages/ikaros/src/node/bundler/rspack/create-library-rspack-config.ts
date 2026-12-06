@@ -1,47 +1,18 @@
 // bundler/rspack/create-library-rspack-config.ts — Rspack 库模式配置生成
 
-import type { Configuration, ExternalItemValue } from '@rspack/core'
+import { join } from 'node:path'
+
+import type {
+  Configuration,
+  DefinePluginOptions,
+  ExternalItemValue,
+} from '@rspack/core'
 import { rspack } from '@rspack/core'
 
-import { createVueOrReactConfig } from '../../compile/web/rspack-framework-config'
+import type { BuildPlan } from '../../build-plan'
 import type { LibraryConfig, LibraryFormat } from '../../config/user-config'
-import type { CreateConfigParams } from '../types'
 import { DEFAULT_OUT_DIR, extensions } from '../../shared/constants'
-import { CreateLoader } from './loader-plugin-helper'
-
-function normalizeDefineValue(value: unknown): unknown {
-  if (typeof value === 'string') {
-    return JSON.stringify(value)
-  }
-
-  if (value !== null && typeof value === 'object') {
-    return JSON.stringify(value)
-  }
-
-  return value
-}
-
-function normalizeDefineOptions(
-  define: Record<string, unknown>,
-): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(define).map(([key, value]) => [
-      key,
-      normalizeDefineValue(value),
-    ]),
-  )
-}
-
-function normalizeEnvDefine(
-  env: Record<string, unknown>,
-): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      `import.meta.env.${key}`,
-      JSON.stringify(value),
-    ]),
-  )
-}
+import { CreateLoader, CreatePlugins } from './loader-plugin-helper'
 
 // ─── Format Mapping ─────────────────────────────────────────────────────────
 
@@ -193,11 +164,9 @@ function appendEntryNamePlaceholder(fileName: string): string {
 // ─── Output Path ────────────────────────────────────────────────────────────
 
 const getOutDirPath = (
-  params: Pick<CreateConfigParams, 'config' | 'resolveContext'>,
+  outDirName: string,
+  resolveContext: (...paths: string[]) => string,
 ): string => {
-  const { config, resolveContext } = params
-  const outDirName = config.build.outDirName
-
   if (typeof outDirName === 'string' && outDirName) {
     return resolveContext(outDirName)
   }
@@ -210,35 +179,30 @@ const getOutDirPath = (
 const createSingleFormatConfig = (params: {
   format: LibraryFormat
   library: LibraryConfig
-  configParams: CreateConfigParams
+  plan: BuildPlan
+  resolveContext: (...paths: string[]) => string
 }): Configuration => {
-  const { format, library, configParams } = params
-  const { mode, context, contextPkg, env, config, resolveContext } =
-    configParams
-  const rspackConfig = config.rspack
+  const { format, library, plan, resolveContext } = params
+  const { mode, context, contextPkg, env, source, output } = plan
+  const rspackConfig = plan.adapterOptions.rspack
 
   const isEsm = format === 'es'
   const multi = isMultiEntry(library.entry)
   const entry = resolveEntry(library.entry, resolveContext)
-  const outDir = getOutDirPath({ config, resolveContext })
+  const outDir = getOutDirPath(output.dir, resolveContext)
   const needsName = format === 'umd' || format === 'iife'
   const loaderHelper = new CreateLoader({
     env: 'production',
     mode,
     context,
   })
-  const { noParse } = createVueOrReactConfig({
-    isVue: config.isVue,
-    isReact: config.isReact,
-  })
-
-  const rules = loaderHelper.createDefaultRuleItems({
+  const rules = loaderHelper.createDefaultRules({
     rspackExperiments: rspackConfig?.experiments,
     swc: rspackConfig?.swc as Record<string, unknown> | undefined,
     css: {
       ...rspackConfig?.css,
       lightningcss: {
-        targets: config.browserslist,
+        targets: source.browserslist,
         ...rspackConfig?.css?.lightningcss,
       },
     },
@@ -259,12 +223,12 @@ const createSingleFormatConfig = (params: {
     entry,
     target: isEsm
       ? ['web', 'es2015']
-      : ['web', 'es2015', `browserslist:${config.browserslist}`],
+      : ['web', 'es2015', `browserslist:${source.browserslist}`],
     resolve: {
       alias: {
-        ...config.resolve.alias,
+        ...source.alias,
       },
-      extensions: config.resolve.extensions || extensions,
+      extensions: source.extensions || extensions,
     },
     output: {
       clean: false,
@@ -284,36 +248,25 @@ const createSingleFormatConfig = (params: {
       minimizer: [
         new rspack.LightningCssMinimizerRspackPlugin({
           minimizerOptions: {
-            targets: config.browserslist,
+            targets: source.browserslist,
           },
         }),
         new rspack.SwcJsMinimizerRspackPlugin(),
       ],
     },
     plugins: [
-      ...(Object.keys(env).length > 0 || Object.keys(config.define).length > 0
-        ? [
-            new rspack.DefinePlugin({
-              ...normalizeEnvDefine(env),
-              ...normalizeDefineOptions(
-                config.define as Record<string, unknown> as Parameters<
-                  typeof normalizeDefineOptions
-                >[0],
-              ),
-            } as never),
-          ]
+      ...(Object.keys(env).length > 0 || Object.keys(source.define).length > 0
+        ? new CreatePlugins({ env: 'production', mode, context })
+            .useDefaultEnvPlugin({
+              env: env as DefinePluginOptions,
+              extEnv: source.define,
+            })
+            .end()
         : []),
-      ...(rspackConfig?.plugins
-        ? Array.isArray(rspackConfig.plugins)
-          ? rspackConfig.plugins
-          : [rspackConfig.plugins]
-        : []),
+      ...(rspackConfig?.plugins ?? []),
     ],
-    module: {
-      rules: rules.map((rule) => rule.value),
-      noParse,
-    },
-    devtool: config.build.sourceMap ? 'source-map' : false,
+    module: { rules },
+    devtool: output.sourceMap ? 'source-map' : false,
     stats: 'none',
   } as Configuration
 }
@@ -325,10 +278,11 @@ const createSingleFormatConfig = (params: {
  *
  * @returns 如果只有一个格式返回单个 Configuration，多格式返回 Configuration[]
  */
-export const createLibraryRspackConfigs = (
-  params: CreateConfigParams,
-): Configuration | Configuration[] => {
-  const library = params.config.library
+export function createLibraryRspackConfigs(
+  plan: BuildPlan,
+): Configuration | Configuration[] {
+  const resolveContext = (...paths: string[]) => join(plan.context, ...paths)
+  const library = plan.library
   if (!library) {
     throw new Error('[ikaros] library config is required for library mode')
   }
@@ -337,11 +291,7 @@ export const createLibraryRspackConfigs = (
   const formats = library.formats ?? (multi ? ['es', 'cjs'] : ['es', 'umd'])
 
   const configs = formats.map((format) =>
-    createSingleFormatConfig({
-      format,
-      library,
-      configParams: params,
-    }),
+    createSingleFormatConfig({ format, library, plan, resolveContext }),
   )
 
   return configs.length === 1 ? configs[0] : configs

@@ -8,7 +8,6 @@ import type {
   BundlerDevOptions,
 } from '../types'
 import type { BuildPlan } from '../../build-plan'
-import { buildPlanToCreateConfigParams } from '../../build-plan'
 import { createWebRspackConfig } from '../../compile/web/create-web-rspack-config'
 import { createLibraryRspackConfigs } from './create-library-rspack-config'
 import {
@@ -20,7 +19,7 @@ import {
   startRspackDevServer,
   watchRspackBuild,
 } from './rspack-runner'
-import { Command } from '../../compile/compile-context'
+import { logger } from '../../shared/logger'
 
 /**
  * Rspack 编译器适配器
@@ -46,21 +45,11 @@ export class RspackAdapter implements BundlerAdapter<
       return createElectronPreloadRspackConfigs(plan)
     }
 
-    const params = buildPlanToCreateConfigParams(plan)
-
-    // 库模式：build 命令 + 配置了 library
-    if (params.command === 'build' && params.config.library) {
-      return createLibraryRspackConfigs(params)
+    if (plan.command === 'build' && plan.library) {
+      return createLibraryRspackConfigs(plan)
     }
 
-    return createWebRspackConfig({
-      command: params.command === 'server' ? Command.SERVER : Command.BUILD,
-      mode: params.mode,
-      context: params.context,
-      contextPkg: params.contextPkg,
-      config: params.config,
-      resolveContext: params.resolveContext,
-    })
+    return createWebRspackConfig(plan)
   }
 
   async runDev(
@@ -68,10 +57,9 @@ export class RspackAdapter implements BundlerAdapter<
     options: BundlerDevOptions,
   ): Promise<void> {
     if (Array.isArray(config) && config.length > 1) {
-      // eslint-disable-next-line no-console
-      console.warn(
-        '[ikaros] Rspack dev server 仅支持单个 Configuration，已选择首个。',
-      )
+      logger.warning({
+        text: 'Rspack dev server 仅支持单个 Configuration，已选择首个。',
+      })
     }
     const singleConfig = Array.isArray(config) ? config[0] : config
     await startRspackDevServer(singleConfig, {

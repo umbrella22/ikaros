@@ -2,6 +2,23 @@ import type { Plugin, RuleSetRule } from '@rspack/core'
 
 export type RspackSemanticKind = 'rule' | 'plugin'
 
+// Keep Ikaros IDs out of the native Rspack configuration and its schema.
+const itemIds = new WeakMap<object, string>()
+
+export function tagRspackItem<T extends object>(id: string, value: T): T {
+  itemIds.set(value, id)
+  return value
+}
+
+export function getRspackItemId(value: unknown): string | undefined {
+  if (
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function')
+  ) {
+    return itemIds.get(value)
+  }
+}
+
 export interface RspackSemanticItem<TValue> {
   id: string
   value: TValue

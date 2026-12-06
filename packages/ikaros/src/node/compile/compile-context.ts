@@ -25,6 +25,9 @@ import type { CleanupFn } from '../watchdog/cleanup-registry'
 export type PackageJson = {
   name: string
   version: string
+  dependencies?: Record<string, string>
+  devDependencies?: Record<string, string>
+  optionalDependencies?: Record<string, string>
 }
 
 export type CompileEnvInfo = EnvDiagnostics

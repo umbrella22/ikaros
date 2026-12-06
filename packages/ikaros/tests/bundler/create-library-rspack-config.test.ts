@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { createBuildPlan, type BuildPlan } from '../../src/node/build-plan'
 import { createLibraryRspackConfigs } from '../../src/node/bundler/rspack/create-library-rspack-config'
 import type { CreateConfigParams } from '../../src/node/bundler/types'
 import type { NormalizedConfig } from '../../src/node/config/normalize-config'
@@ -36,7 +37,9 @@ interface TestCfg {
   plugins?: Array<{ name?: string }>
 }
 
-function readDefinePluginOptions(plugin: unknown): Record<string, unknown> | undefined {
+function readDefinePluginOptions(
+  plugin: unknown,
+): Record<string, unknown> | undefined {
   if (
     plugin &&
     typeof plugin === 'object' &&
@@ -48,9 +51,6 @@ function readDefinePluginOptions(plugin: unknown): Record<string, unknown> | und
 
   return undefined
 }
-
-const resolveTestContext = (...paths: string[]) =>
-  ['/test/project', ...paths].join('/')
 
 const createMinimalConfig = (
   overrides?: DeepPartial<NormalizedConfig>,
@@ -163,28 +163,30 @@ const createMinimalConfig = (
   }
 }
 
-const createMinimalParams = (
+const createLibraryPlan = (
   overrides?: Omit<Partial<CreateConfigParams>, 'config'> & {
     config?: DeepPartial<NormalizedConfig>
   },
-): CreateConfigParams => {
+): BuildPlan => {
   const config = createMinimalConfig(overrides?.config)
 
-  return {
+  return createBuildPlan({
+    id: 'web',
+    target: 'web',
+    platform: 'web',
     command: 'build',
     env: {},
     context: '/test/project',
     contextPkg: { name: 'my-lib', version: '1.0.0' },
-    resolveContext: resolveTestContext,
     ...overrides,
     config,
-  }
+  })
 }
 
 describe('createLibraryRspackConfigs', () => {
   it('应该为单入口生成默认 es + umd 两个配置', () => {
     const configs = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -205,7 +207,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应该为多入口生成默认 es + cjs 两个配置', () => {
     const configs = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: { main: 'src/index.ts', utils: 'src/utils.ts' },
@@ -225,7 +227,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('自定义 formats 应只生成指定格式', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -241,7 +243,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('es 格式应输出 ESM 模块', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -258,7 +260,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('umd 格式应设置 library.name', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -277,7 +279,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应正确处理 externals', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -294,7 +296,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('umd 格式应处理 externals + globals 映射', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -316,7 +318,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应使用自定义 fileName', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -333,7 +335,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应使用 fileName 函数', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -350,7 +352,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('多入口应把 entryName 传递给 fileName 函数', () => {
     const configs = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: { main: 'src/index.ts', utils: 'src/utils.ts' },
@@ -367,7 +369,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应解析 entry 路径', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -383,7 +385,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应保留 resolve.alias 配置', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -403,7 +405,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应把 env 注入 import.meta.env 并保持 define 为裸 key', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         env: {
           MODE: 'production',
         },
@@ -420,7 +422,9 @@ describe('createLibraryRspackConfigs', () => {
     )
 
     const cfg = config as TestCfg
-    const definePlugin = cfg.plugins?.find((plugin) => plugin.name === 'DefinePlugin')
+    const definePlugin = cfg.plugins?.find(
+      (plugin) => plugin.name === 'DefinePlugin',
+    )
     expect(readDefinePluginOptions(definePlugin)).toMatchObject({
       'import.meta.env.MODE': '"production"',
       __VERSION__: '"1.0.0"',
@@ -430,7 +434,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应使用自定义 outDirName', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -449,7 +453,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应该在 build.sourceMap 为 true 时启用 source-map', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -468,7 +472,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应读取 rspack 命名空间中的 plugins', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           library: {
             entry: 'src/index.ts',
@@ -489,7 +493,7 @@ describe('createLibraryRspackConfigs', () => {
 
   it('应将自定义 rspack loaders 合入库模式配置', () => {
     const config = createLibraryRspackConfigs(
-      createMinimalParams({
+      createLibraryPlan({
         config: {
           isVue: true,
           library: {
@@ -522,7 +526,7 @@ describe('createLibraryRspackConfigs', () => {
   it('没有 library 配置应该抛出错误', () => {
     expect(() =>
       createLibraryRspackConfigs(
-        createMinimalParams({
+        createLibraryPlan({
           config: {
             library: null,
           },

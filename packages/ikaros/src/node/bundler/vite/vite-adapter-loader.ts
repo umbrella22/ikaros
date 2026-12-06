@@ -106,8 +106,7 @@ export class ViteAdapterLoader implements BundlerAdapter<unknown> {
   }
 
   private async loadAdapter(): Promise<LoadedViteAdapter> {
-    // 使用共享的版本检查（Vite 7 需要 Node.js >= 22）
-    assertNodeVersion(22)
+    assertNodeVersion()
 
     const pkg = '@ikaros-cli/ikaros-bundler-vite'
     const resolvedPath = this.resolveContextModule(pkg)

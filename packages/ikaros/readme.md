@@ -12,6 +12,28 @@ ikaros 面向通用前端工程：默认配置只覆盖跨框架的构建基础�
 pnpm add -D @ikaros-cli/ikaros
 ```
 
+运行 CLI 需要 Node.js 24.0.0 或更高版本。
+
+Rspack 内置普通 CSS 支持。用到哪种预处理器，就在应用的 `package.json` 所在目录安装对应插件。ikaros 会在开发、构建和 `inspect` 时自动启用它。每个插件自带 loader 和编译器。
+
+| 样式文件 | 安装指令 |
+| --- | --- |
+| `.sass`、`.scss` | `pnpm add -D @ikaros-cli/plugin-sass` |
+| `.less` | `pnpm add -D @ikaros-cli/plugin-less` |
+| `.styl`、`.stylus` | `pnpm add -D @ikaros-cli/plugin-stylus` |
+
+已有项目可以用对应插件替换直接安装的 loader 和编译器。`bundle.rspack.css.sass`、`.less`、`.stylus` 继续接受各自的 loader 选项。
+
+Vite 项目使用原生 CSS 预处理。在应用中按需安装 `sass-embedded`、`less` 或 `stylus`，通过 `bundle.vite.config.css.preprocessorOptions` 配置。
+
+其他 Rspack 可选功能按需安装依赖。
+
+| 功能 | 安装指令 |
+| --- | --- |
+| `output.report` 构建分析 | `pnpm add -D @rsdoctor/rspack-plugin` |
+| `output.gzip` 压缩 | `pnpm add -D compression-webpack-plugin` |
+| `bundle.rspack.moduleFederation` | `pnpm add -D @module-federation/enhanced` |
+
 ## CLI
 
 开发服务：
@@ -88,6 +110,11 @@ export default defineConfig({
 `vite.config` 在生成的 ikaros Vite 配置之后合并，可覆盖底层 Vite 选项。`configFile`
 默认是 `false`；设置后会将指定的原生 Vite 配置文件交给 Vite 加载。`inspect` 输出
 最终 Vite 配置和 watch plan；开发服务会在该文件变更后重启。
+
+`app.target` 决定 Rspack 的 browserslist 预设。Vite 的浏览器编译目标可通过
+`bundle.vite.config.build.target` 指定。`log.level: 'quiet'` 会将 Vite 的日志级别设为
+`error`，显式设置 `bundle.vite.config.logLevel` 可以覆盖它。Vite 的缓存目录由
+`bundle.vite.config.cacheDir` 控制，启用 `output.cache` 时 `inspect` 会给出能力提示。
 
 Rspack 的 React/Vue 支持由可选插件提供：
 
@@ -357,16 +384,17 @@ export const plugin: IkarosPlugin = {
 }
 ```
 
-推荐 hook 顺序：
+插件修改构建配置时，各阶段按以下顺序执行。
 
 ```text
 modifyIkarosConfig
+→ modifyNormalizedConfig
 → platform.createPlans
 → modifyBuildPlans
 → modifyBuildPlan
 → bundler.createConfig
-→ modifyRspackRules / modifyRspackPlugins
-→ modifyRspackConfig / modifyViteConfig
+  ├─ Rspack → modifyRspackRules → modifyRspackPlugins → modifyRspackConfig
+  └─ Vite   → modifyViteConfig
 ```
 
 插件排序：
@@ -383,6 +411,11 @@ modifyIkarosConfig
 - `modifyBuildPlan`
 - `modifyRspackRules`
 - `modifyRspackPlugins`
+
+Rspack 内置项有显式 ID，例如 `script:tsx` 和 `define:env`。插件可以用
+`rules.append(id, rule)` 或 `plugins.append(id, plugin)` 注册自己的 ID。
+传入语义 hook 的原生配置中，未标记的项按位置获得 `config:rule:<index>` 或
+`config:plugin:<index>`，调整数组顺序后这些 ID 也会变化。
 
 高级出口：
 

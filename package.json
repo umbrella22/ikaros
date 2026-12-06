@@ -7,7 +7,7 @@
   },
   "scripts": {
     "preinstall": "npx only-allow pnpm",
-    "postinstall": "node scripts/postinstall.mjs",
+    "postinstall": "pnpm --filter \"./packages/**\" run build",
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
     "upgrade": "pnpm up -r && pnpm up -r -w",

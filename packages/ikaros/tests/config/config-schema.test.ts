@@ -47,7 +47,10 @@ describe('configSchema', () => {
             lightningcss: { targets: 'defaults' },
             sourceMap: true,
             less: { lessOptions: { math: 'always' } },
-            sass: { sassOptions: { api: 'modern-compiler' } },
+            sass: {
+              api: 'modern-compiler',
+              sassOptions: { style: 'expanded' },
+            },
             stylus: { stylusOptions: { compress: false } },
           },
         },

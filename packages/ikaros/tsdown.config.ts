@@ -16,6 +16,7 @@ export default defineConfig(({ watch }) => {
       entry: [
         'src/node/index.ts',
         'src/node/cli.ts',
+        'src/node/shared/check-env.ts',
         'src/node/entrypoints/config.ts',
         'src/node/entrypoints/plugin.ts',
         'src/node/entrypoints/adapter.ts',

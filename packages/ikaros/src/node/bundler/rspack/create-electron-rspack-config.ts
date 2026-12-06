@@ -12,12 +12,8 @@ import {
   extensions,
   resolveCLI,
 } from '../../shared/constants'
-import { buildPlanToCreateConfigParams } from '../../build-plan'
 import type { BuildPlan } from '../../build-plan'
-import {
-  CreateLoader,
-  CreatePlugins,
-} from './loader-plugin-helper'
+import { CreateLoader, CreatePlugins } from './loader-plugin-helper'
 import { createRspackWatchOptions } from '../../compile/web/rspack-config-sections'
 
 function resolveMainEntry(
@@ -109,8 +105,7 @@ function createElectronBaseConfig(plan: BuildPlan): {
   rules: RuleSetRule[]
   plugins: NonNullable<Configuration['plugins']>
 } {
-  const params = buildPlanToCreateConfigParams(plan)
-  const command = params.command === 'server' ? Command.SERVER : Command.BUILD
+  const command = plan.command === 'server' ? Command.SERVER : Command.BUILD
   const env = command === Command.SERVER ? 'development' : 'production'
   const loaderHelper = new CreateLoader({
     env,
@@ -126,7 +121,7 @@ function createElectronBaseConfig(plan: BuildPlan): {
   return {
     env,
     command,
-    resolveContext: params.resolveContext,
+    resolveContext: (...paths) => join(plan.context, ...paths),
     rules: loaderHelper.useDefaultScriptLoader().end() as RuleSetRule[],
     plugins: pluginHelper
       .useDefaultEnvPlugin({
@@ -137,9 +132,7 @@ function createElectronBaseConfig(plan: BuildPlan): {
   }
 }
 
-export function createElectronMainRspackConfig(
-  plan: BuildPlan,
-): Configuration {
+export function createElectronMainRspackConfig(plan: BuildPlan): Configuration {
   const { env, command, resolveContext, rules, plugins } =
     createElectronBaseConfig(plan)
 
@@ -176,30 +169,32 @@ export function createElectronPreloadRspackConfigs(
     createElectronBaseConfig(plan)
   const outputDir = resolvePreloadOutputDir(plan, resolveContext)
 
-  return Object.entries(resolvePreloadEntries(plan)).map(([name, entryPath]) => ({
-    mode: env,
-    target: 'electron-preload',
-    context: plan.context,
-    entry: {
-      [name]: resolveContext(entryPath),
-    },
-    resolve: createElectronResolve(plan),
-    output: {
-      clean: command === Command.BUILD,
-      path: outputDir,
-      filename: `${name}.js`,
-      pathinfo: false,
-    },
-    stats: 'none',
-    watchOptions: createRspackWatchOptions(),
-    module: {
-      rules: [...rules, ...(plan.electron?.preload?.loaders ?? [])],
-    },
-    plugins: [...plugins, ...normalizeList(plan.electron?.preload?.plugins)],
-    externals: {
-      electron: 'commonjs electron',
-    },
-  }))
+  return Object.entries(resolvePreloadEntries(plan)).map(
+    ([name, entryPath]) => ({
+      mode: env,
+      target: 'electron-preload',
+      context: plan.context,
+      entry: {
+        [name]: resolveContext(entryPath),
+      },
+      resolve: createElectronResolve(plan),
+      output: {
+        clean: command === Command.BUILD,
+        path: outputDir,
+        filename: `${name}.js`,
+        pathinfo: false,
+      },
+      stats: 'none',
+      watchOptions: createRspackWatchOptions(),
+      module: {
+        rules: [...rules, ...(plan.electron?.preload?.loaders ?? [])],
+      },
+      plugins: [...plugins, ...normalizeList(plan.electron?.preload?.plugins)],
+      externals: {
+        electron: 'commonjs electron',
+      },
+    }),
+  )
 }
 
 export function getDefaultElectronRendererOutput(): string {

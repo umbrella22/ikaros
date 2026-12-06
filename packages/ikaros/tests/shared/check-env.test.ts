@@ -6,6 +6,31 @@ describe('assertNodeVersion', () => {
     vi.restoreAllMocks()
   })
 
+  it('默认要求 Node.js 24，与发布包的 engines 一致', () => {
+    const exit = vi
+      .spyOn(process, 'exit')
+      .mockImplementation(() => undefined as never)
+    const stderr = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true)
+    const version = Object.getOwnPropertyDescriptor(process.versions, 'node')!
+    try {
+      Object.defineProperty(process.versions, 'node', { value: '22.0.0' })
+      assertNodeVersion()
+      expect(exit).toHaveBeenCalledWith(1)
+      expect(stderr).toHaveBeenCalledWith(
+        expect.stringContaining('Node.js 24.0.0'),
+      )
+
+      Object.defineProperty(process.versions, 'node', { value: '24.0.0' })
+      exit.mockClear()
+      assertNodeVersion()
+      expect(exit).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(process.versions, 'node', version)
+    }
+  })
+
   it('当 Node 版本满足要求时不应退出', () => {
     const exitSpy = vi
       .spyOn(process, 'exit')

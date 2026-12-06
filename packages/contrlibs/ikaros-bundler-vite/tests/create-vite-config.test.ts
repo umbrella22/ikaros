@@ -18,7 +18,7 @@ describe('createViteConfig', () => {
       createMinimalParams({
         config: {
           base: '/app/',
-          build: { base: '/app/' },
+          build: { base: '/library/' },
         },
       }),
     )

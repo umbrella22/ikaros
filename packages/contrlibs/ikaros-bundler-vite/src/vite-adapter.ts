@@ -2,9 +2,8 @@ import { rm } from 'node:fs/promises'
 
 import type { InlineConfig } from 'vite'
 
-import { createViteConfig } from './config/create-vite-config'
-import { createViteLibraryConfig } from './config/create-vite-library-config'
-import { buildPlanToCreateConfigParams } from './plan-compat'
+import { createViteWebConfig } from './config/create-vite-config'
+import { createViteLibraryConfigFromPlan } from './config/create-vite-library-config'
 import { runViteBuild, startViteDevServer } from './runner/vite-runner'
 import type {
   BuildPlan,
@@ -35,14 +34,12 @@ export class ViteBundlerAdapter implements BundlerAdapter<InlineConfig> {
   }
 
   createConfig(plan: BuildPlan): InlineConfig {
-    const params = buildPlanToCreateConfigParams(plan)
-
     // 库模式：build 命令 + 配置了 library
-    if (params.command === 'build' && params.config.library) {
-      return createViteLibraryConfig(params)
+    if (plan.command === 'build' && plan.library) {
+      return createViteLibraryConfigFromPlan(plan)
     }
 
-    return createViteConfig(params)
+    return createViteWebConfig(plan)
   }
 
   async runDev(

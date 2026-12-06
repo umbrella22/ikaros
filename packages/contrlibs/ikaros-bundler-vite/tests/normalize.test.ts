@@ -9,7 +9,6 @@ import {
   toViteHttps,
   toViteProxy,
 } from '../src/config/normalize'
-import { createNormalizedConfig } from './test-utils'
 
 // ─── normalizeDefine ────────────────────────────────────────────────────────
 
@@ -129,56 +128,16 @@ describe('sanitizeViteExtensions', () => {
 describe('getOutDirPath', () => {
   const resolveContext = (...paths: string[]) => `/root/${paths.join('/')}`
 
-  it('should default to "dist"', () => {
-    expect(
-      getOutDirPath({
-        config: createNormalizedConfig(),
-        resolveContext,
-      }),
-    ).toBe('/root/dist')
-  })
-
-  it('should use custom outDirName', () => {
-    expect(
-      getOutDirPath({
-        config: createNormalizedConfig({
-          build: { outDirName: 'output' },
-        }),
-        resolveContext,
-      }),
-    ).toBe('/root/output')
-  })
-
-  it('should use electron renderer path when isElectron', () => {
-    expect(
-      getOutDirPath({
-        config: createNormalizedConfig({ isElectron: true }),
-        resolveContext,
-      }),
-    ).toBe('/root/dist/electron/renderer')
-  })
-
-  it('should prefer electron path over custom outDirName', () => {
-    expect(
-      getOutDirPath({
-        config: createNormalizedConfig({
-          build: { outDirName: 'output' },
-          isElectron: true,
-        }),
-        resolveContext,
-      }),
-    ).toBe('/root/dist/electron/renderer')
-  })
-
-  it('should ignore empty outDirName', () => {
-    expect(
-      getOutDirPath({
-        config: createNormalizedConfig({
-          build: { outDirName: '' },
-        }),
-        resolveContext,
-      }),
-    ).toBe('/root/dist')
+  it.each([
+    ['web', 'dist', '/root/dist'],
+    ['web', 'output', '/root/output'],
+    ['electron-renderer', 'dist', '/root/dist/electron/renderer'],
+    ['electron-renderer', 'output', '/root/dist/electron/renderer'],
+    ['web', '', '/root/dist'],
+  ] as const)('resolves target %s and dir %s', (target, dir, expected) => {
+    expect(getOutDirPath({ target, output: { dir } }, resolveContext)).toBe(
+      expected,
+    )
   })
 })
 
@@ -273,12 +232,10 @@ describe('resolveRollupInput', () => {
       index: { html: '/index.html', entry: '/src/index.ts' },
       about: { html: '/about.html', entry: '/src/about.ts' },
     }
-    expect(resolveRollupInput({ pages, enablePages: false, context })).toEqual(
-      {
-        index: '/index.html',
-        about: '/about.html',
-      },
-    )
+    expect(resolveRollupInput({ pages, enablePages: false, context })).toEqual({
+      index: '/index.html',
+      about: '/about.html',
+    })
   })
 })
 

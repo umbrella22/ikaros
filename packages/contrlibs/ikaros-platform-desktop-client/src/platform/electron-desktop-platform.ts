@@ -2,6 +2,7 @@ import path from 'node:path'
 import { promises as fsp } from 'node:fs'
 import type { Configuration } from '@rspack/core'
 
+import { createBuildPlan } from '@ikaros-cli/ikaros/testing'
 import type {
   PlatformAdapter,
   PlatformPlanContext,
@@ -26,10 +27,7 @@ const disableOutputClean = (config: Configuration): Configuration => {
   return config
 }
 
-const tryCleanDir = async (
-  logger: AdapterLogger,
-  dir: string | undefined,
-) => {
+const tryCleanDir = async (logger: AdapterLogger, dir: string | undefined) => {
   if (!dir) return
   try {
     await fsp.rm(dir, { recursive: true, force: true })
@@ -84,7 +82,6 @@ const findMainOutputDir = (configs: Configuration[]): string | undefined => {
     )
   return mainConfig ? extractOutputPath(mainConfig) : undefined
 }
-
 
 const cleanOutputDirs = async (
   logger: AdapterLogger,
@@ -157,7 +154,10 @@ const prepareHotUpdateResources = async (
   await fsp.rm(resourcesDistDir, { recursive: true, force: true })
   await fsp.mkdir(resourcesDistDir, { recursive: true })
 
-  for (const dir of uniqueDirs([...collectOutputDirs(configs), ...extraOutputDirs])) {
+  for (const dir of uniqueDirs([
+    ...collectOutputDirs(configs),
+    ...extraOutputDirs,
+  ])) {
     const name = path.basename(dir)
     await fsp.cp(dir, path.join(resourcesDistDir, name), {
       recursive: true,
@@ -186,11 +186,13 @@ const runBuildLifecycle = async <T>(
   task: () => Promise<T>,
 ): Promise<T> => {
   logger.info({ text: '开始构建 Electron 应用...' })
-  console.time('Electron 构建耗时')
+  const startedAt = performance.now()
   try {
     return await task()
   } finally {
-    console.timeEnd('Electron 构建耗时')
+    logger.info({
+      text: `Electron 构建耗时 ${(performance.now() - startedAt).toFixed(0)} ms`,
+    })
   }
 }
 
@@ -199,107 +201,33 @@ export class ElectronDesktopPlatform implements PlatformAdapter {
 
   async createPlans(ctx: PlatformPlanContext): Promise<BuildPlan[]> {
     const { command, compileContext, config } = ctx
-    const base = {
-      command,
-      platform: 'desktopClient' as const,
-      mode: compileContext.options.mode,
-      context: compileContext.context,
-      env: compileContext.env,
-      entries: {},
-      source: {
-        define: config.define,
-        alias: config.resolve.alias,
-        extensions: config.resolve.extensions,
-        framework: config.isReact
-          ? ('react' as const)
-          : config.isVue
-            ? ('vue' as const)
-            : ('none' as const),
-        browserslist: config.browserslist,
-      },
-      dev: {
-        port: config.port,
-        proxy: config.server.proxy,
-        https: config.server.https,
-        pages: config.enablePages,
-      },
-      output: {
-        base: config.base,
-        dir: config.build.outDirName,
-        assetsDir: config.build.assetsDir,
-        gzip: config.build.gzip,
-        sourceMap: config.build.sourceMap,
-        report: config.build.outReport,
-        cache: config.build.cache,
-        checkCycles: config.build.dependencyCycleCheck,
-      },
-      library: config.library ?? undefined,
-      electron: config.electron,
-      adapterOptions: {
-        rspack: {
-          plugins: config.rspack.plugins,
-          swc: config.rspack.swc,
-          loaders: config.rspack.loaders,
-          experiments: config.rspack.experiments,
-          moduleFederation: config.rspack.moduleFederation,
-          cdn: config.rspack.cdnOptions,
-          css: config.rspack.css,
-        },
-        vite: {
-          plugins: config.vite.plugins,
-          config: config.vite.config,
-          configFile: config.vite.configFile,
-        },
-      },
-      capabilities: [],
-      provenance: [
-        {
-          source: 'electron-platform',
-          operation: 'create',
-          message: 'created electron build plan',
-        },
-      ],
-      diagnostics: [],
-    }
+    return (
+      ['electron-main', 'electron-preload', 'electron-renderer'] as const
+    ).map((target) => {
+      const renderer = target === 'electron-renderer'
+      const plan = createBuildPlan({
+        id: target,
+        target,
+        command,
+        platform: 'desktopClient',
+        bundler: renderer ? config.bundler : 'rspack',
+        mode: compileContext.options.mode,
+        context: compileContext.context,
+        env: compileContext.env,
+        config,
+      })
 
-    return [
-      {
-        ...base,
-        id: 'electron-main',
-        target: 'electron-main',
-        bundler: 'rspack',
-      },
-      {
-        ...base,
-        id: 'electron-preload',
-        target: 'electron-preload',
-        bundler: 'rspack',
-      },
-      {
-        ...base,
-        id: 'electron-renderer',
-        target: 'electron-renderer',
-        bundler: config.bundler,
-        entries: Object.fromEntries(
-          Object.entries(config.pages).map(([name, page]) => [
-            name,
-            {
-              import: page.entry,
-              html: page.html,
-              library: page.library,
-              options: page.options,
-            },
-          ]),
-        ),
-      },
-    ]
+      return renderer ? plan : { ...plan, entries: {} }
+    })
   }
 
   async run(params: PlatformRunContext): Promise<void> {
     const { command, plans } = params
     const mainPlan = plans.find((plan) => plan.target === 'electron-main')
     const preloadPlan = plans.find((plan) => plan.target === 'electron-preload')
-    const rendererPlan = plans.find((plan) => plan.target === 'electron-renderer')
+    const rendererPlan = plans.find(
+      (plan) => plan.target === 'electron-renderer',
+    )
     if (!mainPlan) {
       throw new Error('[ikaros] electron main plan is missing')
     }
@@ -510,10 +438,14 @@ export class ElectronDesktopPlatform implements PlatformAdapter {
     const safeMainConfig = disableOutputClean(mainConfig)
     const safePreloadConfigs = preloadConfigs.map(disableOutputClean)
 
-    await executor.watchBuildConfig('rspack', [safeMainConfig, ...safePreloadConfigs], {
-      onBuildStatus: options.onBuildStatus,
-      registerCleanup: options.registerCleanup,
-    })
+    await executor.watchBuildConfig(
+      'rspack',
+      [safeMainConfig, ...safePreloadConfigs],
+      {
+        onBuildStatus: options.onBuildStatus,
+        registerCleanup: options.registerCleanup,
+      },
+    )
   }
 
   private async runRspackConfigsWithExecutor(

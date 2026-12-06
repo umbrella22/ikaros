@@ -42,4 +42,5 @@ build 流程：
 - preload: `dist/electron/preload`
 - renderer: `dist/electron/renderer`
 
-本包只从 `@ikaros-cli/ikaros/adapter` 读取稳定 contract，不依赖 core 内部构建实现。
+平台类型来自 `@ikaros-cli/ikaros/adapter`。三个 Electron 目标共用 core 的
+`createBuildPlan` 工厂，本包通过已有的 `@ikaros-cli/ikaros/testing` 入口加载它，以兼容旧版 core。

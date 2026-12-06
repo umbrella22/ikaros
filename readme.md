@@ -27,6 +27,26 @@ pnpm add -D @ikaros-cli/ikaros
 开发本仓库需使用 Node.js `^24.0.0 || >=26.0.0` 和
 `packageManager` 指定的 pnpm 11.27.1，以满足构建工具链的要求。
 
+Rspack 内置普通 CSS 支持。用到哪种预处理器，就在应用的 `package.json` 所在目录安装对应插件。ikaros 会在开发、构建和 `inspect` 时自动启用它。每个插件自带 loader 和编译器。
+
+| 样式文件 | 安装指令 |
+| --- | --- |
+| `.sass`、`.scss` | `pnpm add -D @ikaros-cli/plugin-sass` |
+| `.less` | `pnpm add -D @ikaros-cli/plugin-less` |
+| `.styl`、`.stylus` | `pnpm add -D @ikaros-cli/plugin-stylus` |
+
+已有项目可以用对应插件替换直接安装的 loader 和编译器。`bundle.rspack.css.sass`、`.less`、`.stylus` 继续接受各自的 loader 选项。
+
+Vite 项目使用原生 CSS 预处理。在应用中按需安装 `sass-embedded`、`less` 或 `stylus`，通过 `bundle.vite.config.css.preprocessorOptions` 配置。
+
+其他 Rspack 可选功能按需安装依赖。
+
+| 功能 | 安装指令 |
+| --- | --- |
+| `output.report` 构建分析 | `pnpm add -D @rsdoctor/rspack-plugin` |
+| `output.gzip` 压缩 | `pnpm add -D compression-webpack-plugin` |
+| `bundle.rspack.moduleFederation` | `pnpm add -D @module-federation/enhanced` |
+
 ## 快速开始
 
 创建 `ikaros.config.mjs`：

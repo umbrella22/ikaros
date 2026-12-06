@@ -18,9 +18,7 @@ describe('ViteBundlerAdapter', () => {
 
   it('should create config for build command', () => {
     const adapter = new ViteBundlerAdapter()
-    const config = adapter.createConfig(
-      createMinimalPlan({ command: 'build' }),
-    )
+    const config = adapter.createConfig(createMinimalPlan({ command: 'build' }))
     expect(config).toBeDefined()
     expect(config.server).toBeUndefined()
   })
@@ -42,5 +40,46 @@ describe('ViteBundlerAdapter', () => {
     expect(config).toBeDefined()
     expect(config.mode).toBe('production')
     expect(config.resolve?.alias).toHaveProperty('~', '/custom')
+  })
+
+  it('Vite 多页输入来自 HTML，保留多入口项目的页面选择', () => {
+    const first = createMinimalPlan({ command: 'build' })
+    const entryImport = ['/test/project/src/a.ts', '/test/project/src/b.ts']
+    const config = new ViteBundlerAdapter().createConfig({
+      ...first,
+      entries: {
+        ...first.entries,
+        index: { ...first.entries.index, import: entryImport },
+        admin: {
+          import: [
+            '/test/project/src/admin-a.ts',
+            '/test/project/src/admin-b.ts',
+          ],
+        },
+      },
+      dev: { ...first.dev, pages: ['admin'] },
+    })
+
+    expect(config.build?.rollupOptions?.input).toEqual({ admin: 'admin.html' })
+  })
+
+  it('支持旧计划并从计划读取日志级别和 Electron 输出目录', () => {
+    const base = createMinimalPlan({ command: 'build' })
+    const adapter = new ViteBundlerAdapter()
+
+    expect(adapter.createConfig(base).logLevel).toBeUndefined()
+    expect(
+      adapter.createConfig({
+        ...base,
+        target: 'electron-renderer',
+        platform: 'desktopClient',
+        log: { level: 'quiet' },
+        electron: { build: { outDir: 'desktop' } },
+      }),
+    ).toMatchObject({
+      base: './',
+      logLevel: 'error',
+      build: { outDir: '/test/project/desktop/renderer' },
+    })
   })
 })

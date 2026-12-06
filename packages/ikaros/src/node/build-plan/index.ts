@@ -14,10 +14,6 @@ export {
   type BuildPlanValidationEntry,
 } from './build-plan-shape'
 export {
-  buildPlanToCreateConfigParams,
-  buildPlanToNormalizedConfig,
-} from './build-plan-compat'
-export {
   applyAdapterCapabilities,
   assertBuildPlansFromPlatform,
   getAdapterCapabilities,

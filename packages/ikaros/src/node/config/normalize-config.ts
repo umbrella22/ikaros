@@ -15,7 +15,7 @@ import type {
 } from '../bundler/rspack/loader-plugin-helper'
 import { Command } from '../compile/compile-context'
 import type { CdnPluginOptions } from '../plugins/cdn-plugin'
-import { checkDependency } from '../shared/common'
+import { checkDependency, resolveFrameworkKind } from '../shared/common'
 import {
   BROWSERSLIST,
   DEFAULT_BASE_PATH,
@@ -220,26 +220,6 @@ function withPluginOverride<TValue extends string | number | boolean>(params: {
     )} 改为 ${formatDiagnosticValue(value)}`,
     overriddenFrom: baseValue,
   }
-}
-
-function resolveFrameworkKind(params: {
-  isReact: boolean
-  isVue: boolean
-}): 'react' | 'vue' | 'mixed' | 'none' {
-  const { isReact, isVue } = params
-  if (isReact && isVue) {
-    return 'mixed'
-  }
-
-  if (isReact) {
-    return 'react'
-  }
-
-  if (isVue) {
-    return 'vue'
-  }
-
-  return 'none'
 }
 
 function createFrameworkReason(

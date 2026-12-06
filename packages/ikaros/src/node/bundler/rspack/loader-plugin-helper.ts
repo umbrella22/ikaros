@@ -9,14 +9,16 @@ import {
 
 import { buildCssLoaders, type CssLoaderOptions } from './css-loaders-helper'
 import { join } from 'path'
-import { isArray, isEmpty } from 'es-toolkit/compat'
+import { isArray } from 'es-toolkit/compat'
+import type { BuildPlan } from '../../build-plan/types'
 import { mergeUserConfig } from '../../shared/common'
 import type { PreWarning } from '../../plugins/pre-warnings-plugin'
+import { ASSET_PATHS, DEFAULT_PUBLIC_DIR } from '../../shared/constants'
 import {
-  ASSET_PATHS,
-  DEFAULT_PUBLIC_DIR,
-} from '../../shared/constants'
-import type { RspackSemanticItem } from './semantic-registry'
+  getRspackItemId,
+  tagRspackItem,
+  type RspackSemanticItem,
+} from './semantic-registry'
 
 type ListItemType = RuleSetRule | Plugin
 export type RspackRuleItem = RspackSemanticItem<RuleSetRule>
@@ -37,8 +39,7 @@ function resolveTransformImport(
     : undefined
 }
 
-type OtherEnv = {
-  frameworkEnv?: DefinePluginOptions
+type EnvPluginOptions = {
   extEnv?: DefinePluginOptions
   env?: DefinePluginOptions
 }
@@ -193,29 +194,20 @@ export class CreateLoader extends BaseCreate<RuleSetRule> {
     },
   ]
 
-  createDefaultRuleItems(options?: {
+  createDefaultRules(options?: {
     rspackExperiments?: RspackExperiments
     swc?: Record<string, unknown>
     css?: CssLoaderOptions
     extraLoaders?: RuleSetRule[]
-  }): RspackRuleItem[] {
-    const cssRules = buildCssLoaders(this.env, options?.css).map((rule) => ({
-      id: `style:${readRuleExtension(rule)}`,
-      value: rule as RuleSetRule,
-    }))
-    const extraRules = (options?.extraLoaders ?? []).map((rule, index) => ({
-      id: `user:loader:${index}`,
-      value: rule,
-    }))
-
-    return [
+  }): RuleSetRule[] {
+    const builtinRules = [
       ...this.defaultResourceLoader,
-      ...this.defaultScriptLoader({
-        rspackExperiments: options?.rspackExperiments,
-        swc: options?.swc,
-      }),
-      ...cssRules,
-      ...extraRules,
+      ...this.defaultScriptLoader(options),
+    ]
+    return [
+      ...builtinRules.map(({ id, value }) => tagRspackItem(id, value)),
+      ...buildCssLoaders(options?.css),
+      ...(options?.extraLoaders ?? []),
     ]
   }
 
@@ -223,21 +215,13 @@ export class CreateLoader extends BaseCreate<RuleSetRule> {
     rspackExperiments?: RspackExperiments
     swc?: Record<string, unknown>
   }): this {
-    this.add(this.defaultScriptLoader(options).map((item) => item.value))
+    this.add(
+      this.defaultScriptLoader(options).map(({ id, value }) =>
+        tagRspackItem(id, value),
+      ),
+    )
     return this
   }
-}
-
-function readRuleExtension(rule: RuleSetRule): string {
-  const test = rule.test
-  if (test instanceof RegExp) {
-    const match = test.source.match(/\\\.([a-z0-9]+)\$/i)
-    if (match?.[1]) {
-      return match[1]
-    }
-  }
-
-  return 'unknown'
 }
 
 function normalizeDefineValue(value: unknown): unknown {
@@ -264,35 +248,23 @@ function normalizeDefineOptions(
 }
 
 export class CreatePlugins extends BaseCreate<Plugin> {
-  private pluginIds: string[] = []
-
   addPlugin(id: string, plugin: Plugin | undefined): this {
     if (!plugin) {
       return this
     }
 
-    this.pluginIds.push(id)
-    return this.add(plugin)
+    return this.add(tagRspackItem(id, plugin))
   }
 
   endWithIds(): Array<RspackSemanticItem<Plugin>> {
     return this.end().map((plugin, index) => ({
-      id: this.pluginIds[index] ?? `core:plugin:${index}`,
+      id: getRspackItemId(plugin) ?? `core:plugin:${index}`,
       value: plugin,
     }))
   }
 
-  useDefaultEnvPlugin(otherEnv?: OtherEnv): this {
-    const { frameworkEnv = {}, extEnv = {}, env = {} } = otherEnv ?? {}
-
-    this.addPlugin(
-      'define:env',
-      createEnvPlugin({
-        frameworkEnv,
-        extEnv,
-        env,
-      }),
-    )
+  useDefaultEnvPlugin(options?: EnvPluginOptions): this {
+    this.addPlugin('define:env', createEnvPlugin(options))
     return this
   }
   useCopyPlugin(): this {
@@ -330,106 +302,61 @@ export type Pages = {
   }
 }
 
-function resolveEnabledPages(
-  pages: Pages,
-  enablePages: string[] | false | undefined,
+function selectEntries(
+  entries: BuildPlan['entries'],
+  pages: BuildPlan['dev']['pages'],
   warnings?: PreWarning[],
-): Pages {
-  if (isEmpty(pages) || !isArray(enablePages)) {
-    return pages
+): BuildPlan['entries'] {
+  if (!Array.isArray(pages) || Object.keys(entries).length === 0) return entries
+
+  const selected: Array<[string, BuildPlan['entries'][string]]> = []
+  const missing: string[] = []
+  for (const name of pages) {
+    if (Object.hasOwn(entries, name)) selected.push([name, entries[name]])
+    else missing.push(name)
   }
-
-  const reMakePage: Pages = {}
-  const notFoundPageName: string[] = []
-
-  for (const item of enablePages) {
-    if (pages[item]) {
-      reMakePage[item] = pages[item]
-    } else {
-      notFoundPageName.push(item)
-    }
-  }
-
-  if (!isEmpty(notFoundPageName)) {
+  if (missing.length) {
     warnings?.push({
       source: 'enable-pages',
-      message: `当前设置页面${notFoundPageName.join('、')}不存在`,
+      message: `当前设置页面${missing.join('、')}不存在`,
     })
   }
-
-  return reMakePage
+  return Object.fromEntries(selected)
 }
 
-export function createMpaEntry({
-  pages,
-  enablePages,
-}: {
-  pages: Pages
-  enablePages?: string[] | false
-}): Entry {
-  const enabledPages = resolveEnabledPages(pages, enablePages)
-  const entry: Entry = {}
-
-  for (const page of Object.keys(enabledPages)) {
-    entry[page] = {
-      import: enabledPages[page].entry,
-      library: enabledPages[page].library,
-    }
-  }
-
-  return entry
+export function createMpaEntry(
+  entries: BuildPlan['entries'],
+  pages: BuildPlan['dev']['pages'],
+): Entry {
+  return Object.fromEntries(
+    Object.entries(selectEntries(entries, pages)).map(([name, entry]) => [
+      name,
+      { import: entry.import, library: entry.library },
+    ]),
+  )
 }
 
-export class CreateMpaAssets {
-  protected pages: Pages
-  protected enablePages: string[] | false | undefined
-  readonly warnings: PreWarning[] = []
-  constructor({
-    pages,
-    enablePages,
-  }: {
-    pages: Pages
-    enablePages?: string[] | false
-  }) {
-    this.pages = resolveEnabledPages(pages, enablePages, this.warnings)
-    this.enablePages = enablePages
-  }
-  create() {
-    const entry: Entry = {}
-    const plugins: Plugin[] = []
-
-    for (const page of Object.keys(this.pages)) {
-      entry[page] = {
-        import: this.pages[page].entry,
-        library: this.pages[page].library,
-      }
-      plugins.push(
-        new rspack.HtmlRspackPlugin({
-          template: this.pages[page].html,
-          filename: `${page}.html`,
-          chunks: [page],
-          scriptLoading: 'blocking',
-          ...this.pages[page].options,
-        }),
-      )
-    }
-
-    return {
-      entry,
-      plugins,
-    }
-  }
+export function createMpaHtmlPlugins(
+  entries: BuildPlan['entries'],
+  pages: BuildPlan['dev']['pages'],
+  warnings: PreWarning[],
+): Plugin[] {
+  return Object.entries(selectEntries(entries, pages, warnings)).map(
+    ([name, entry]) =>
+      new rspack.HtmlRspackPlugin({
+        template: entry.html ?? `${name}.html`,
+        filename: `${name}.html`,
+        chunks: [name],
+        scriptLoading: 'blocking',
+        ...entry.options,
+      }),
+  )
 }
 
 function createEnvPlugin({
-  frameworkEnv = {},
   extEnv = {},
   env = {},
-}: {
-  frameworkEnv?: DefinePluginOptions
-  extEnv?: DefinePluginOptions
-  env?: DefinePluginOptions
-}): RspackPluginInstance {
+}: EnvPluginOptions = {}): RspackPluginInstance {
   const clientEnvs = Object.fromEntries(
     Object.entries(env).map(([key, val]) => [
       `import.meta.env.${key}`,
@@ -439,6 +366,5 @@ function createEnvPlugin({
   return new rspack.DefinePlugin({
     ...clientEnvs,
     ...normalizeDefineOptions(extEnv),
-    ...normalizeDefineOptions(frameworkEnv),
   })
 }

@@ -1,17 +1,20 @@
+import { join } from 'node:path'
+
 // config/create-vite-library-config.ts — Vite 库模式配置生成
 
-import type { InlineConfig, LibraryFormats } from 'vite'
+import type { InlineConfig, LibraryFormats, PluginOption } from 'vite'
 
 import type { CreateConfigParams, LibraryConfig, LibraryFormat } from '../types'
 import { createIkarosViteBuildPlugin } from '../plugins/vite-build-plugin'
 import {
+  getOutDirPath,
   normalizeDefine,
   normalizeEnvDefine,
   sanitizeViteExtensions,
-  getOutDirPath,
   toPluginsArray,
 } from './normalize'
 import { applyViteAdvancedConfig } from './apply-vite-advanced-config'
+import { createLegacyVitePlan, type ViteBuildPlan } from './vite-build-plan'
 
 // ─── Format Mapping ─────────────────────────────────────────────────────────
 
@@ -107,19 +110,29 @@ const resolveViteFileName = (
 export const createViteLibraryConfig = (
   params: CreateConfigParams,
 ): InlineConfig => {
-  const { mode, env: envVars, context, config, resolveContext } = params
+  return createViteLibraryConfigFromPlan(
+    createLegacyVitePlan(params, params.config.build.base),
+    params.resolveContext,
+  )
+}
 
-  const library = config.library
+export function createViteLibraryConfigFromPlan(
+  plan: ViteBuildPlan,
+  resolveContext = (...paths: string[]) => join(plan.context, ...paths),
+): InlineConfig {
+  const { mode, env, context, output, source, target } = plan
+
+  const library = plan.library
   if (!library) {
     throw new Error('[ikaros] library config is required for library mode')
   }
 
-  const userVitePlugins = config.vite?.plugins
+  const userVitePlugins = plan.adapterOptions.vite?.plugins as PluginOption
   const plugins = toPluginsArray(userVitePlugins)
   const ikarosBuildPlugin = createIkarosViteBuildPlugin({
-    gzip: config.build.gzip,
-    outReport: config.build.outReport,
-    dependencyCycleCheck: config.build.dependencyCycleCheck,
+    gzip: output.gzip,
+    outReport: output.report,
+    dependencyCycleCheck: output.checkCycles,
   })
 
   const multi = isMultiEntry(library.entry)
@@ -127,32 +140,33 @@ export const createViteLibraryConfig = (
     library.formats ?? (multi ? ['es', 'cjs'] : ['es', 'umd'])
   ).map(mapFormatToViteFormat)
 
-  const alias = config.resolve.alias
+  const alias = source.alias
 
   const external = resolveViteExternals(library.externals)
   const globals = resolveViteGlobals(library.globals)
 
   // 库模式仅在 build 命令下走到这里。Electron 下产物经 file:// 加载,
   // 绝对路径 base 会使资源引用失效,需置为相对路径,与 create-vite-config 对齐。
-  const base = config.isElectron ? './' : config.build.base
+  const base = target === 'electron-renderer' ? './' : output.base
 
   const generatedConfig: InlineConfig = {
     root: context,
     base,
     mode,
+    ...(plan.log?.level === 'quiet' ? { logLevel: 'error' } : {}),
     plugins: [...plugins, ikarosBuildPlugin],
     define: {
-      ...normalizeEnvDefine(envVars),
-      ...normalizeDefine(config.define),
+      ...normalizeEnvDefine(env),
+      ...normalizeDefine(source.define),
     },
     resolve: {
       alias,
-      extensions: sanitizeViteExtensions(config.resolve.extensions),
+      extensions: sanitizeViteExtensions(source.extensions),
     },
     build: {
-      outDir: getOutDirPath({ config, resolveContext }),
+      outDir: getOutDirPath(plan, resolveContext),
       emptyOutDir: true,
-      sourcemap: config.build.sourceMap,
+      sourcemap: output.sourceMap,
       lib: {
         entry: resolveEntry(library.entry, resolveContext),
         name: library.name,
@@ -173,5 +187,5 @@ export const createViteLibraryConfig = (
     },
   }
 
-  return applyViteAdvancedConfig(generatedConfig, { context, config })
+  return applyViteAdvancedConfig(generatedConfig, plan)
 }

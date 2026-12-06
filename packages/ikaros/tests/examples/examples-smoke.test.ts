@@ -1,5 +1,16 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -31,6 +42,82 @@ afterEach(() => {
 })
 
 describe('examples smoke', () => {
+  smokeIt(
+    '自动发现三个插件并编译五种样式扩展',
+    async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'ikaros-style-plugins-'))
+      try {
+        const modules = join(cwd, 'node_modules/@ikaros-cli')
+        mkdirSync(modules, { recursive: true })
+        const dependencies: Record<string, string> = {}
+        for (const name of ['sass', 'less', 'stylus']) {
+          const pkg = `plugin-${name}`
+          symlinkSync(
+            join(repoRoot, 'packages/contrlibs', pkg),
+            join(modules, pkg),
+            'junction',
+          )
+          dependencies[`@ikaros-cli/${pkg}`] = '*'
+        }
+        writeFileSync(
+          join(cwd, 'package.json'),
+          JSON.stringify({
+            name: 'style-plugins-example',
+            version: '1.0.0',
+            devDependencies: dependencies,
+          }),
+        )
+        writeFileSync(join(cwd, 'index.html'), '<html><body></body></html>')
+        const src = join(cwd, 'src')
+        mkdirSync(src)
+        const fixtures = {
+          scss: '$n: 11px; .from-scss {width: $n * 2;}',
+          sass: '$n: 13px\n.from-sass\n  width: $n * 2',
+          less: '@n: 19px; .from-less {width: @n * 2;}',
+          styl: 'n = 23px\n.from-styl\n  width n * 2',
+          stylus: 'n = 29px\n.from-stylus\n  width n * 2',
+        }
+        const imports = []
+        for (const [ext, source] of Object.entries(fixtures)) {
+          writeFileSync(join(src, `sample.${ext}`), source)
+          imports.push(`import './sample.${ext}'`)
+        }
+        writeFileSync(join(src, 'index.ts'), imports.join('\n'))
+        await runCommand(
+          process.execPath,
+          [join(repoRoot, 'packages/ikaros/bin.mjs'), 'build'],
+          cwd,
+        )
+        const css = readBuiltCss(cwd).replace(/\s/g, '')
+        for (const [ext, width] of Object.entries({
+          scss: 22,
+          sass: 26,
+          less: 38,
+          styl: 46,
+          stylus: 58,
+        })) {
+          expect(css).toContain(`.from-${ext}{width:${width}px`)
+        }
+      } finally {
+        rmSync(cwd, { recursive: true, force: true })
+      }
+    },
+    60_000,
+  )
+
+  smokeIt(
+    'Vue 2.7 的 scoped SCSS 会写入构建产物',
+    async () => {
+      const cwd = join(repoRoot, 'examples/vue2.7')
+      await runCommand('pnpm', ['exec', 'ikaros', 'build', '-m', 'dev'], cwd)
+
+      const css = readBuiltCss(cwd)
+      expect(css).toMatch(/\.app\[data-v-[\w-]+\]/)
+      expect(css).toMatch(/width:\s*300px/)
+    },
+    60_000,
+  )
+
   smokeIt.each(examples)('$name build 输出关键产物', async (example) => {
     const cwd = join(repoRoot, example.dir)
 
@@ -64,6 +151,13 @@ describe('examples smoke', () => {
     ).toBe(true)
   }, 60_000)
 })
+
+function readBuiltCss(cwd: string): string {
+  const dist = join(cwd, 'dist')
+  return globSync('**/*.css', { cwd: dist })
+    .map((file) => readFileSync(join(dist, file), 'utf8'))
+    .join('\n')
+}
 
 function runCommand(command: string, args: string[], cwd: string): Promise<void> {
   return new Promise((resolveRun, rejectRun) => {

@@ -15,7 +15,7 @@ import cliCursor from 'cli-cursor'
 import path from 'node:path'
 import process from 'node:process'
 import { isArray } from 'es-toolkit/compat'
-import type { NormalizedConfig } from '../config/normalize-config'
+import type { BuildPlan } from '../build-plan'
 import { name, version } from '../../../package.json'
 
 const cliPackageJson = { name, version }
@@ -26,16 +26,14 @@ const black = chalk.hex('#222222')
 export default class StatsPlugin implements RspackPluginInstance {
   private compiler!: Compiler
 
-  private config?: NormalizedConfig
-
   private startCompileHrtime: ReturnType<typeof process.hrtime> | undefined =
     undefined
 
   private isDev?: boolean
 
-  constructor(config?: NormalizedConfig) {
-    this.config = config
-  }
+  constructor(
+    private readonly plan?: Pick<BuildPlan, 'entries' | 'log' | 'output'>,
+  ) {}
 
   public apply(compiler: Compiler): void {
     this.compiler = compiler
@@ -151,7 +149,7 @@ export default class StatsPlugin implements RspackPluginInstance {
     if (visibleAssets.length === 0) return
 
     const table = new EasyTable()
-    const isGzip = this.config?.build.gzip ?? false
+    const isGzip = this.plan?.output.gzip ?? false
 
     let sizeTotal = 0
     let gzipTotal = 0
@@ -206,7 +204,7 @@ export default class StatsPlugin implements RspackPluginInstance {
    * 获取ip
    */
   private getHostList() {
-    const { config, compiler } = this
+    const { plan, compiler } = this
     const { devServer } = compiler.options
 
     const userHttps =
@@ -218,13 +216,13 @@ export default class StatsPlugin implements RspackPluginInstance {
     let urlPath = ''
     const networks = Object.values(os.networkInterfaces())
 
-    if (config) {
-      urlPath = config.build.base
+    if (plan) {
+      urlPath = plan.output.base
       if (!urlPath || urlPath === 'auto') {
         urlPath = '/'
       }
 
-      const firstPage = Object.keys(config.pages)[0]
+      const firstPage = Object.keys(plan.entries)[0]
       if (firstPage && firstPage !== 'index') {
         urlPath = path.join(urlPath, `${firstPage}.html`)
       } else if (!urlPath.endsWith('/')) {
@@ -316,9 +314,10 @@ export default class StatsPlugin implements RspackPluginInstance {
             console.log()
           }
 
-          const infraWarnings = this.config?.quiet
-            ? undefined
-            : this.getInfraWarnings(statsJson)
+          const infraWarnings =
+            this.plan?.log?.level === 'quiet'
+              ? undefined
+              : this.getInfraWarnings(statsJson)
           if (infraWarnings) {
             console.log(infraWarnings)
             console.log()
@@ -387,9 +386,10 @@ export default class StatsPlugin implements RspackPluginInstance {
             console.log()
           }
 
-          const infraWarnings = this.config?.quiet
-            ? undefined
-            : this.getInfraWarnings(statsJson)
+          const infraWarnings =
+            this.plan?.log?.level === 'quiet'
+              ? undefined
+              : this.getInfraWarnings(statsJson)
           if (infraWarnings) {
             console.log(infraWarnings)
             console.log()

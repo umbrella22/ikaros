@@ -1,13 +1,7 @@
 import type { NormalizedConfig } from '../config/normalize-config'
+import { resolveFrameworkKind } from '../shared/common'
 import { getAdapterCapabilities } from './adapter-capabilities'
 import type { BuildPlan, BuildTargetKind } from './types'
-
-function resolveFramework(config: NormalizedConfig): BuildPlan['source']['framework'] {
-  if (config.isReact && config.isVue) return 'mixed'
-  if (config.isReact) return 'react'
-  if (config.isVue) return 'vue'
-  return 'none'
-}
 
 export interface CreateBuildPlanParams {
   id: string
@@ -43,6 +37,8 @@ export function createBuildPlan(params: CreateBuildPlanParams): BuildPlan {
     target,
     bundler: params.bundler ?? config.bundler,
     mode,
+    app: { target: config.target },
+    log: { level: config.quiet ? 'quiet' : 'normal' },
     context,
     contextPkg: params.contextPkg,
     env,
@@ -51,7 +47,7 @@ export function createBuildPlan(params: CreateBuildPlanParams): BuildPlan {
       define: config.define,
       alias: config.resolve.alias,
       extensions: config.resolve.extensions,
-      framework: resolveFramework(config),
+      framework: resolveFrameworkKind(config),
       browserslist: config.browserslist,
     },
     dev: {

@@ -30,6 +30,7 @@ import type {
   RspackRuleRegistry,
 } from '../bundler/rspack/semantic-registry'
 import { applyRspackSemanticHooks } from '../bundler/rspack/apply-rspack-semantics'
+import { BROWSERSLIST } from '../shared/constants'
 import { logger } from '../shared/logger'
 
 export interface CreatePluginManagerOptions {
@@ -63,6 +64,39 @@ export class PluginSetMutationError extends Error {
       '[ikaros] plugin set is fixed when the CLI compilation session starts; register plugins in the loaded config instead of modifyIkarosConfig',
     )
     this.name = 'PluginSetMutationError'
+  }
+}
+
+type BuildPlanBrowserSettings = {
+  target: NonNullable<BuildPlan['app']>['target'] | undefined
+  browserslist: string
+}
+
+function getPlanBrowserSettings(plan: BuildPlan): BuildPlanBrowserSettings {
+  return {
+    target: plan.app?.target,
+    browserslist: plan.source.browserslist,
+  }
+}
+
+function updatePlanBrowserPreset(
+  plan: BuildPlan,
+  previous?: BuildPlanBrowserSettings,
+): BuildPlan {
+  const target = plan.app?.target
+  if (
+    !previous?.target ||
+    !target ||
+    previous.target === target ||
+    previous.browserslist !== plan.source.browserslist ||
+    previous.browserslist !== BROWSERSLIST[previous.target].join(',')
+  ) {
+    return plan
+  }
+
+  return {
+    ...plan,
+    source: { ...plan.source, browserslist: BROWSERSLIST[target].join(',') },
   }
 }
 
@@ -258,17 +292,25 @@ export class PluginManager {
       ...this.createLifecycleContext(),
       plans,
     }
+    const originalBrowserSettings = new Map(
+      plans.map((plan) => [plan.id, getPlanBrowserSettings(plan)]),
+    )
     const nextPlans = await this.hooks.modifyBuildPlans.call(plans, context)
     assertBuildPlansShape(nextPlans, 'plugin.modifyBuildPlans')
     const result: BuildPlan[] = []
 
-    for (const plan of nextPlans) {
+    for (const groupPlan of nextPlans) {
+      const plan = updatePlanBrowserPreset(
+        groupPlan,
+        originalBrowserSettings.get(groupPlan.id),
+      )
+      const previousBrowserSettings = getPlanBrowserSettings(plan)
       const nextPlan = await this.hooks.modifyBuildPlan.call(plan, {
         ...this.createLifecycleContext(),
         plan,
       })
       assertBuildPlanShape(nextPlan, 'plugin.modifyBuildPlan')
-      result.push(nextPlan)
+      result.push(updatePlanBrowserPreset(nextPlan, previousBrowserSettings))
     }
 
     // Individual plan hooks may replace ids; validate the final collection as

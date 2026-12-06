@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { assert, describe, expect, it } from 'vitest'
 import { ikarosEslintRule } from '@ikaros-cli/eslint-plugin'
 
 import { VueVersion } from '../../../../packages/eslint-plugin/src/common'
@@ -27,9 +27,10 @@ describe('tsRecommended', () => {
       .find((item) => item.name === 'ikaros/recommended-ts')
     const parser = config?.languageOptions?.parser
 
-    expect(parser?.parseForESLint).toBeTypeOf('function')
+    assert(parser && 'parseForESLint' in parser)
+    expect(parser.parseForESLint).toBeTypeOf('function')
     expect(() =>
-      parser?.parseForESLint?.('export const count: number = 1', {
+      parser.parseForESLint('export const count: number = 1', {
         sourceType: 'module',
       }),
     ).not.toThrow()

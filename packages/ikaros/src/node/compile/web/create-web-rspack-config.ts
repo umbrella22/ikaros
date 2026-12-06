@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import type { Configuration } from '@rspack/core'
 
 import {
@@ -11,28 +13,13 @@ import {
   createRspackTarget,
   createRspackWatchOptions,
 } from './rspack-config-sections'
-import { createVueOrReactConfig } from './rspack-framework-config'
-import type { NormalizedConfig } from '../../config/normalize-config'
-import type { PackageJson } from '../compile-context'
-import { Command } from '../compile-context'
+import type { BuildPlan } from '../../build-plan'
 
-export type CreateWebRspackConfigParams = {
-  command: Command
-  mode?: string
-  context: string
-  contextPkg?: PackageJson
-  config: NormalizedConfig
-  resolveContext: (...paths: string[]) => string
-}
-
-export function createWebRspackConfig(
-  params: CreateWebRspackConfigParams,
-): Configuration {
-  const { command, mode, context, contextPkg, config, resolveContext } = params
-
-  const isDev = command === Command.SERVER
-  const env = isDev ? 'development' : 'production'
-  const rspackConfig = config.rspack
+export function createWebRspackConfig(plan: BuildPlan): Configuration {
+  const resolveContext = (...paths: string[]) => join(plan.context, ...paths)
+  const { mode, context } = plan
+  const env = plan.command === 'server' ? 'development' : 'production'
+  const rspackConfig = plan.adapterOptions.rspack
 
   const loaderHelper = new CreateLoader({
     env,
@@ -40,23 +27,15 @@ export function createWebRspackConfig(
     context,
   })
 
-  const entry = createMpaEntry({
-    pages: config.pages,
-    enablePages: config.enablePages,
-  })
+  const entry = createMpaEntry(plan.entries, plan.dev.pages)
 
-  const { noParse } = createVueOrReactConfig({
-    isVue: config.isVue,
-    isReact: config.isReact,
-  })
-
-  const rules = loaderHelper.createDefaultRuleItems({
+  const rules = loaderHelper.createDefaultRules({
     rspackExperiments: rspackConfig?.experiments,
     swc: rspackConfig?.swc as Record<string, unknown> | undefined,
     css: {
       ...rspackConfig?.css,
       lightningcss: {
-        targets: config.browserslist,
+        targets: plan.source.browserslist,
         ...rspackConfig?.css?.lightningcss,
       },
     },
@@ -67,21 +46,13 @@ export function createWebRspackConfig(
     mode: env,
     context,
     entry,
-    target: createRspackTarget(config),
-    resolve: createRspackResolveConfig({ config, resolveContext }),
-    output: createRspackOutputConfig({
-      command,
-      contextPkg,
-      config,
-      resolveContext,
-    }),
+    target: createRspackTarget(plan),
+    resolve: createRspackResolveConfig(plan, resolveContext),
+    output: createRspackOutputConfig(plan, resolveContext),
     stats: 'none',
     watchOptions: createRspackWatchOptions(),
-    module: {
-      rules: rules.map((rule) => rule.value),
-      noParse,
-    },
+    module: { rules },
     plugins: [],
-    devServer: createRspackDevServerConfig({ config, resolveContext }),
+    devServer: createRspackDevServerConfig(plan, resolveContext),
   } satisfies Configuration
 }

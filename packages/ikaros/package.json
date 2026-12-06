@@ -1,6 +1,6 @@
 {
   "name": "@ikaros-cli/ikaros",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "description": "",
   "type": "module",
   "publishConfig": {
@@ -52,12 +52,16 @@
       "import": "./dist/entrypoints/testing.mjs"
     }
   },
+  "imports": {
+    "#missing-style-loader": "./loaders/missing-style-loader.cjs"
+  },
   "bin": {
     "ikaros": "bin.mjs"
   },
   "files": [
     "dist",
     "bin.mjs",
+    "loaders/missing-style-loader.cjs",
     "readme.md"
   ],
   "engines": {
@@ -65,32 +69,45 @@
     "npm": ">=9.5.0"
   },
   "dependencies": {
-    "@module-federation/enhanced": "^2.9.3",
-    "@rsdoctor/rspack-plugin": "^1.6.5",
     "@rspack/core": "^2.3.1",
     "@rspack/dev-server": "^2.2.2",
     "chalk": "^6.0.1",
     "chokidar": "^6.0.0",
     "cli-cursor": "^5.0.0",
     "commander": "^15.0.0",
-    "compression-webpack-plugin": "^12.0.0",
     "detect-port": "^2.1.0",
     "dotenv": "^18.0.9",
     "easy-table": "^1.2.0",
     "es-toolkit": "^1.53.1",
     "fs-extra": "^11.4.1",
     "jiti": "^2.7.0",
-    "less-loader": "^13.1.0",
     "magic-string": "^1.4.5",
     "oxc-parser": "^0.157.0",
     "pretty-bytes": "^7.2.0",
-    "sass-loader": "^17.1.0",
-    "stylus-loader": "^9.1.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
+  "peerDependencies": {
+    "@module-federation/enhanced": "^2.9.3",
+    "@rsdoctor/rspack-plugin": "^1.6.5",
+    "compression-webpack-plugin": "^12.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@module-federation/enhanced": {
+      "optional": true
+    },
+    "@rsdoctor/rspack-plugin": {
+      "optional": true
+    },
+    "compression-webpack-plugin": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@module-federation/enhanced": "^2.9.3",
+    "@rsdoctor/rspack-plugin": "^1.6.5",
     "@types/fs-extra": "^11.0.4",
+    "compression-webpack-plugin": "^12.0.0",
     "vitest": "^5.1.0"
   }
 }

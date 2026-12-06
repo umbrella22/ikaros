@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildPlanToNormalizedConfig } from '../src/plan-compat'
-import type { BuildPlan } from '../src/types'
+import { RspackAdapter } from '../../src/node/bundler/rspack'
+import type { BuildPlan } from '../../src/node/build-plan'
 
 const createPlan = (entryImport: string | string[]): BuildPlan => ({
   id: 'web',
   command: 'build',
   platform: 'web',
   target: 'web',
-  bundler: 'vite',
+  bundler: 'rspack',
   context: '/test/project',
   env: {},
   entries: {
@@ -39,26 +39,22 @@ const createPlan = (entryImport: string | string[]): BuildPlan => ({
     cache: false,
     checkCycles: false,
   },
-  adapterOptions: {
-    vite: {
-      plugins: [],
-      config: {},
-      configFile: false,
-    },
-  },
+  adapterOptions: {},
   capabilities: [],
   provenance: [],
   diagnostics: [],
 })
 
-describe('buildPlanToNormalizedConfig', () => {
-  it('Vite pages 不应写入有损截断后的 entry 字段', () => {
-    const config = buildPlanToNormalizedConfig(
+describe('RspackAdapter BuildPlan entries', () => {
+  it('应保留 BuildPlan 多入口数组', () => {
+    const config = new RspackAdapter().createConfig(
       createPlan(['/test/project/src/a.ts', '/test/project/src/b.ts']),
     )
 
-    expect(config.pages.index).toEqual({
-      html: '/test/project/index.html',
+    expect(config).toMatchObject({
+      entry: {
+        index: { import: ['/test/project/src/a.ts', '/test/project/src/b.ts'] },
+      },
     })
   })
 })

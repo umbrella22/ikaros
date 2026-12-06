@@ -1,4 +1,10 @@
 import type { Configuration } from '@rspack/core'
+import { fileURLToPath } from 'node:url'
+import {
+  createBuildPlan,
+  createBuildPlanExecutor,
+} from '../../src/node/build-plan'
+import { PreWarningsPlugin } from '../../src/node/plugins/pre-warnings-plugin'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { CompileContext } from '../../src/node/compile/compile-context'
@@ -191,6 +197,37 @@ function readDefinePluginOptions(
 }
 
 describe('builtin framework plugins', () => {
+  it('只自动启用项目直接声明的样式插件，并优先使用配置中的同名插件', () => {
+    const sass = { name: '@ikaros-cli/plugin-sass', setup: vi.fn() }
+    const less = { name: '@ikaros-cli/plugin-less', setup: vi.fn() }
+    const ctx = {
+      ...createCompileContext(),
+      contextPkg: {
+        name: 'app',
+        version: '1.0.0',
+        devDependencies: { [sass.name]: '*', [less.name]: '*' },
+      },
+      userConfig: { plugins: [sass] },
+    }
+    vi.mocked(ctx.resolveContextModule).mockReturnValue('/project/less.mjs')
+    vi.mocked(ctx.loadContextModule).mockReturnValue({ default: () => less })
+
+    const plugins = createBuiltinPlugins(ctx)
+    expect(plugins).toContain(less)
+    expect(ctx.resolveContextModule).toHaveBeenCalledExactlyOnceWith(less.name)
+    expect(ctx.loadContextModule).toHaveBeenCalledExactlyOnceWith(
+      '/project/less.mjs',
+    )
+    const manager = createPluginManager({
+      compileContext: ctx,
+      builtinPlugins: plugins,
+      plugins: [sass],
+    })
+    expect(
+      manager.getPluginNames().filter((name) => name === sass.name),
+    ).toEqual([sass.name])
+  })
+
   it('应把 env 注入 import.meta.env 并保持 source.define 为裸 key', async () => {
     const ctx = createCompileContext()
     Object.assign(ctx, {
@@ -229,7 +266,10 @@ describe('builtin framework plugins', () => {
   })
 
   it('应把 rspack 核心框架插件、输出增强、CDN 和生态能力注入最终 bundler config', async () => {
-    const ctx = createCompileContext()
+    const ctx = {
+      ...createCompileContext(),
+      context: fileURLToPath(new URL('../..', import.meta.url)),
+    }
     ctx.preWarnings.push({
       source: 'test',
       message: 'from compile context',
@@ -316,6 +356,76 @@ describe('builtin framework plugins', () => {
     expect(pluginNames.at(0)).toBe('base-plugin')
     expect(pluginNames.at(-1)).toBe('user-rspack-plugin')
     expect(preConfig.rspack.cdnOptions.modules).toHaveLength(1)
+  })
+
+  it('用修改后的计划生成 HTML、define、缓存和 quiet，不随框架依赖启用预设', async () => {
+    const ctx = createCompileContext()
+    ctx.preWarnings.push({ source: 'test', message: 'from context' })
+    const manager = createPluginManager({
+      compileContext: ctx,
+      builtinPlugins: createBuiltinPlugins(ctx),
+      plugins: [
+        {
+          name: 'rewrite-web-plan',
+          setup(api) {
+            api.modifyBuildPlan((plan) => ({
+              ...plan,
+              entries: {
+                admin: { import: './admin.ts', html: './admin.html' },
+              },
+              dev: { ...plan.dev, pages: ['admin'] },
+              output: { ...plan.output, cache: true },
+              source: { ...plan.source, define: { __PLAN__: 'admin' } },
+              log: { level: 'quiet' },
+            }))
+          },
+        },
+      ],
+    })
+    await manager.init()
+    const config = await manager.applyNormalizedConfig(
+      createNormalizedConfig({
+        isReact: true,
+        isVue: true,
+        define: { __SESSION__: true },
+      }),
+    )
+    const [plan] = await manager.applyBuildPlans([
+      createBuildPlan({
+        id: 'web',
+        target: 'web',
+        platform: 'web',
+        command: ctx.command,
+        context: ctx.context,
+        env: ctx.env,
+        config,
+      }),
+    ])
+    const executor = createBuildPlanExecutor({
+      compileContext: ctx,
+      pluginManager: manager,
+    })
+    const native = (await executor.createConfig(plan)) as Configuration
+
+    expect(Object.keys(native.entry ?? {})).toEqual(['admin'])
+    expect(native.cache).toMatchObject({ type: 'persistent' })
+    expect(native.module?.noParse).toBeUndefined()
+    const plugins = native.plugins ?? []
+    const env = plugins.find((item) => readPluginName(item) === 'DefinePlugin')
+    expect(readDefinePluginOptions(env)).toEqual({ __PLAN__: '"admin"' })
+    const html = plugins.filter(
+      (item) => readPluginName(item) === 'HtmlRspackPlugin',
+    )
+    expect(html).toHaveLength(1)
+    expect(readDefinePluginOptions(html[0])).toMatchObject({
+      filename: 'admin.html',
+      template: './admin.html',
+    })
+    const warnings = plugins.find((item) => item instanceof PreWarningsPlugin)
+    expect(warnings).toBeInstanceOf(PreWarningsPlugin)
+    const tap = vi.fn()
+    warnings!.apply({ hooks: { thisCompilation: { tap } } } as never)
+    expect(tap).not.toHaveBeenCalled()
   })
 
   it('CDN externals 应合并已有 plain object externals', async () => {

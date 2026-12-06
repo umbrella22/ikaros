@@ -19,7 +19,7 @@ describe('StatsPlugin', () => {
 
   it('开启 gzip 时应兼容缺少 gzipped 关联资源的产物', () => {
     const plugin = new StatsPlugin({
-      build: {
+      output: {
         gzip: true,
       },
     } as never)
@@ -55,7 +55,7 @@ describe('StatsPlugin', () => {
 
   it('资源表格应按非 development assets 统计文件数和体积', () => {
     const plugin = new StatsPlugin({
-      build: {
+      output: {
         gzip: true,
       },
     } as never)

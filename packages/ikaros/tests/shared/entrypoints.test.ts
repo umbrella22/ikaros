@@ -6,7 +6,6 @@ const entrypointMocks = vi.hoisted(() => {
   const commandSpy = vi.fn()
   const compileCommanderSpy = vi.fn()
   const inspectCommanderSpy = vi.fn()
-  const assertNodeVersionSpy = vi.fn()
   const actionSpy = vi.fn()
   const descriptionSpy = vi.fn()
   const optionSpy = vi.fn()
@@ -31,7 +30,6 @@ const entrypointMocks = vi.hoisted(() => {
 
   return {
     actionSpy,
-    assertNodeVersionSpy,
     commandSpy,
     compileCommanderSpy,
     descriptionSpy,
@@ -57,10 +55,6 @@ vi.mock('../../src/node/inspect', () => ({
   commander: entrypointMocks.inspectCommanderSpy,
 }))
 
-vi.mock('../../src/node/shared/check-env', () => ({
-  assertNodeVersion: entrypointMocks.assertNodeVersionSpy,
-}))
-
 describe('node entrypoints', () => {
   beforeEach(() => {
     vi.resetModules()
@@ -71,7 +65,6 @@ describe('node entrypoints', () => {
   it('导入库入口时不应执行 CLI 启动逻辑', async () => {
     await import('../../src/node/index')
 
-    expect(entrypointMocks.assertNodeVersionSpy).not.toHaveBeenCalled()
     expect(entrypointMocks.compileCommanderSpy).not.toHaveBeenCalled()
     expect(entrypointMocks.inspectCommanderSpy).not.toHaveBeenCalled()
     expect(entrypointMocks.parseAsyncSpy).not.toHaveBeenCalled()
@@ -81,7 +74,6 @@ describe('node entrypoints', () => {
   it('导入 CLI 入口时应执行 CLI 启动逻辑', async () => {
     await import('../../src/node/cli')
 
-    expect(entrypointMocks.assertNodeVersionSpy).toHaveBeenCalledWith(22)
     expect(entrypointMocks.versionSpy).toHaveBeenCalledWith(
       expect.any(String),
       '-v, --version',

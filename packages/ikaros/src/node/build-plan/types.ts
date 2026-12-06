@@ -19,10 +19,7 @@ import type {
 import type { PackageJson } from '../compile/compile-context'
 
 export type BuildTargetKind =
-  | 'web'
-  | 'electron-main'
-  | 'electron-preload'
-  | 'electron-renderer'
+  'web' | 'electron-main' | 'electron-preload' | 'electron-renderer'
 
 export interface BuildPlanEntry {
   import: string | string[]
@@ -105,6 +102,8 @@ export interface BuildPlan {
   target: BuildTargetKind
   bundler: Bundler
   mode?: string
+  app?: { target: 'pc' | 'mobile' }
+  log?: { level: 'normal' | 'quiet' }
   context: string
   contextPkg?: PackageJson
   env: Record<string, unknown>

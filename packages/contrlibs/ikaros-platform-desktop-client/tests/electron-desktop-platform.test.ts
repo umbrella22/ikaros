@@ -40,6 +40,7 @@ vi.mock('node:fs', async (importOriginal) => {
   }
 })
 
+import { Command, normalizeConfig } from '@ikaros-cli/ikaros/testing'
 import { ElectronDesktopPlatform } from '../src/platform/electron-desktop-platform'
 import type {
   BuildPlan,
@@ -90,6 +91,47 @@ const createPlan = (
 describe('ElectronDesktopPlatform', () => {
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('保留 Electron 三个 target 的入口、引擎和混合框架', async () => {
+    const context = '/test/project'
+    const resolveContext = (...paths: string[]) => [context, ...paths].join('/')
+    const config = await normalizeConfig({
+      command: Command.BUILD,
+      context,
+      resolveContext,
+      isElectron: true,
+      userConfig: {
+        app: { target: 'mobile' },
+        log: { level: 'quiet' },
+      },
+    })
+    const platform = new ElectronDesktopPlatform()
+    const plans = await platform.createPlans({
+      command: Command.BUILD,
+      compileContext: {
+        context,
+        options: { mode: 'production' },
+        env: {},
+      } as CompileContext,
+      config: { ...config, bundler: 'vite', isReact: true, isVue: true },
+    })
+
+    expect(plans.map((plan) => [plan.target, plan.bundler])).toEqual([
+      ['electron-main', 'rspack'],
+      ['electron-preload', 'rspack'],
+      ['electron-renderer', 'vite'],
+    ])
+    expect(plans[0].entries).toEqual({})
+    expect(plans[1].entries).toEqual({})
+    expect(plans[2].entries.index.html).toBe(
+      '/test/project/src/renderer/index.html',
+    )
+    for (const plan of plans) {
+      expect(plan.app?.target).toBe('mobile')
+      expect(plan.log?.level).toBe('quiet')
+      expect(plan.source.framework).toBe('mixed')
+    }
   })
 
   it('dev 模式应透传 electron.build inspectPort 与 electronArgs', async () => {

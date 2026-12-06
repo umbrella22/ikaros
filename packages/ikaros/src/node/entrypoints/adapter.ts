@@ -25,5 +25,11 @@ export type {
   RspackAdapterOptions,
   ViteAdapterOptions,
 } from '../build-plan'
-export type { Command, CompileContext, PackageJson } from '../compile/compile-context'
+export type {
+  Command,
+  CompileContext,
+  PackageJson,
+} from '../compile/compile-context'
 export { logger } from '../shared/logger'
+
+export { createBuildPlan, type CreateBuildPlanParams } from '../build-plan'

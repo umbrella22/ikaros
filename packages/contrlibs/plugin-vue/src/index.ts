@@ -16,8 +16,11 @@ const VIZE_LOADER_ALIASES = Object.fromEntries(
 )
 const VIZE_LOADER_PATH = VIZE_LOADER_ALIASES[VIZE_LOADER]
 
-function isRendererPlan(plan: BuildPlan | undefined): boolean {
-  return plan?.target === 'web' || plan?.target === 'electron-renderer'
+function isRspackRenderer(plan?: BuildPlan): boolean {
+  return (
+    plan?.bundler === 'rspack' &&
+    (plan.target === 'web' || plan.target === 'electron-renderer')
+  )
 }
 
 const hasVizeLoader = (loaders: unknown[]): boolean =>
@@ -36,39 +39,31 @@ const hasVizeLoader = (loaders: unknown[]): boolean =>
 export const vue = (): IkarosPlugin => ({
   name: 'plugin-vue',
   setup(api) {
-    api.modifyNormalizedConfig((config) => {
-      if (config.bundler !== 'rspack') return config
+    api.modifyRspackRules((rules, { plan }) => {
+      if (!isRspackRenderer(plan) || hasVizeLoader(rules.values())) return
 
-      const loaders = config.rspack.loaders
-      if (hasVizeLoader(loaders)) return config
-
-      return {
-        ...config,
-        rspack: {
-          ...config.rspack,
-          loaders: [
-            ...loaders,
-            {
-              test: /\.vue$/,
-              loader: VIZE_LOADER_PATH,
-            },
-          ],
-        },
-      }
+      rules.append('vue:sfc', { test: /\.vue$/, loader: VIZE_LOADER_PATH })
     })
 
-    api.modifyRspackPlugins((plugins, { config, plan }) => {
-      if (config.bundler === 'rspack' && isRendererPlan(plan)) {
+    api.modifyRspackPlugins((plugins, { plan }) => {
+      if (isRspackRenderer(plan)) {
         plugins.append('vue:vize', new VizePlugin())
       }
     })
 
-    api.modifyRspackConfig((config, { bundler, plan }) => {
-      if (bundler !== 'rspack' || !isRendererPlan(plan)) return config
+    api.modifyRspackConfig((config, { plan }) => {
+      if (!isRspackRenderer(plan)) return
+      const noParse = config.module?.noParse
+      const vueRuntime = /^(vue|vue-router|vuex|vuex-router-sync)$/
       const existingAliases = config.resolveLoader?.alias
 
       return {
         ...config,
+        module: {
+          ...config.module,
+          noParse:
+            noParse === undefined ? vueRuntime : [noParse, vueRuntime].flat(),
+        },
         resolveLoader: {
           ...config.resolveLoader,
           alias: {
