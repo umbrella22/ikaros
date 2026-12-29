@@ -1,7 +1,7 @@
 {
   "name": "@ikaros-cli/ikaros",
-  "version": "3.6.0",
-  "description": "",
+  "version": "4.0.0",
+  "description": "Rspack-first build tool with inspectable build plans, Electron orchestration and Module Federation delivery.",
   "type": "module",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
@@ -22,8 +22,14 @@
     "test": "vitest run"
   },
   "keywords": [
+    "build-tool",
+    "cli",
+    "rspack",
+    "vite",
+    "electron",
+    "module-federation",
     "vue",
-    "rspack"
+    "react"
   ],
   "author": "sky <https://github.com/umbrella22>",
   "license": "MIT",
@@ -50,10 +56,14 @@
     "./testing": {
       "types": "./dist/entrypoints/testing.d.mts",
       "import": "./dist/entrypoints/testing.mjs"
+    },
+    "./federation": {
+      "types": "./dist/browser/federation.d.mts",
+      "import": "./dist/browser/federation.mjs"
     }
   },
   "imports": {
-    "#missing-style-loader": "./loaders/missing-style-loader.cjs"
+    "#style-loader/*": "./dist/loaders/*-loader.mjs"
   },
   "bin": {
     "ikaros": "bin.mjs"
@@ -61,7 +71,6 @@
   "files": [
     "dist",
     "bin.mjs",
-    "loaders/missing-style-loader.cjs",
     "readme.md"
   ],
   "engines": {
@@ -69,8 +78,8 @@
     "npm": ">=9.5.0"
   },
   "dependencies": {
-    "@rspack/core": "^2.3.1",
-    "@rspack/dev-server": "^2.2.2",
+    "@rspack/core": "^2.3.6",
+    "@rspack/dev-server": "^2.2.3",
     "chalk": "^6.0.1",
     "chokidar": "^6.0.0",
     "cli-cursor": "^5.0.0",
@@ -78,19 +87,20 @@
     "detect-port": "^2.1.0",
     "dotenv": "^18.0.9",
     "easy-table": "^1.2.0",
-    "es-toolkit": "^1.53.1",
+    "es-toolkit": "^1.53.2",
     "fs-extra": "^11.4.1",
+    "import-meta-resolve": "^4.2.0",
     "jiti": "^2.7.0",
-    "magic-string": "^1.4.5",
-    "oxc-parser": "^0.157.0",
+    "oxc-parser": "^0.161.0",
     "pretty-bytes": "^7.2.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@module-federation/enhanced": "^2.9.3",
+    "@module-federation/enhanced": "^2.9.7",
     "@rsdoctor/rspack-plugin": "^1.6.5",
-    "compression-webpack-plugin": "^12.0.0"
+    "compression-webpack-plugin": "^12.0.0",
+    "stylus": ">=0.52.4"
   },
   "peerDependenciesMeta": {
     "@module-federation/enhanced": {
@@ -101,13 +111,24 @@
     },
     "compression-webpack-plugin": {
       "optional": true
+    },
+    "stylus": {
+      "optional": true
     }
   },
   "devDependencies": {
-    "@module-federation/enhanced": "^2.9.3",
+    "@module-federation/enhanced": "^2.9.7",
     "@rsdoctor/rspack-plugin": "^1.6.5",
     "@types/fs-extra": "^11.0.4",
     "compression-webpack-plugin": "^12.0.0",
+    "less": "^4.7.0",
+    "less-loader": "^13.1.0",
+    "sass": "^1.107.1",
+    "sass-embedded": "^1.107.1",
+    "sass-loader": "^17.2.0",
+    "stylus": "^0.64.0",
+    "stylus-loader": "^9.1.0",
+    "verkit": "0.5.0",
     "vitest": "^5.1.0"
   }
 }

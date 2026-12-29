@@ -39,6 +39,8 @@ const createPlan = (bundler: BuildPlan['bundler']): BuildPlan => ({
     checkCycles: true,
   },
   adapterOptions: {},
+  app: { target: 'pc' },
+  log: { level: 'normal' },
   capabilities: [],
   provenance: [],
   diagnostics: [],
@@ -79,6 +81,25 @@ describe('applyAdapterCapabilities', () => {
     )
     expect(plan.diagnostics).toEqual([])
   })
+
+  it('仅在最终开发服务计划配置 dev.static 时检查对应适配器能力', () => {
+    const plan = createPlan('vite')
+    plan.output.cache = false
+    plan.dev.static = { directory: 'files' }
+    expect(applyAdapterCapabilities([plan])[0].diagnostics).toEqual([])
+    const [vite] = applyAdapterCapabilities([{ ...plan, command: 'server' }])
+    expect(vite.diagnostics).toMatchObject([
+      {
+        level: 'warning',
+        message: expect.stringMatching(/dev\.static.*publicDir/),
+      },
+    ])
+    const [rspack] = applyAdapterCapabilities([{ ...vite, bundler: 'rspack' }])
+    expect(rspack.diagnostics).toEqual([])
+    expect(rspack.capabilities).toContainEqual(
+      expect.objectContaining({ id: 'dev.static', status: 'supported' }),
+    )
+  })
 })
 
 describe('BuildPlan CLI boundary', () => {
@@ -89,6 +110,13 @@ describe('BuildPlan CLI boundary', () => {
         code: 'BUILD_PLAN_INVALID',
         entry: 'platform.createPlans',
       }),
+    )
+  })
+
+  it('rejects plans missing app or log instead of guessing defaults', () => {
+    const plan = { ...createPlan('rspack'), app: undefined, log: undefined }
+    expect(() => assertBuildPlansFromPlatform([plan])).toThrow(
+      /app\.target.*log\.level/,
     )
   })
 

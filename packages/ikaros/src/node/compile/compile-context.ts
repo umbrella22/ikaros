@@ -17,6 +17,7 @@ import { configSchema } from '../config/config-schema'
 import { getEnv, type EnvDiagnostics } from '../config/env-loader'
 import { resolveConfig } from '../config/config-loader'
 import type { BuildStatus } from '../bundler/types'
+import { resolveOptionalDependency } from '../shared/optional-dependency'
 import type { PreWarning } from '../plugins/pre-warnings-plugin'
 import type { CleanupFn } from '../watchdog/cleanup-registry'
 
@@ -81,7 +82,7 @@ export interface CompileContext {
   readonly resolveContext: (...paths: string[]) => string
   /** 加载工作目录模块 */
   readonly loadContextModule: <T>(id: string) => T
-  /** 检索工作目录模块路径 */
+  /** 缺少模块时返回 undefined，其他解析错误向上抛出 */
   readonly resolveContextModule: (id: string) => string | undefined
   /** 基于工作目录的 require（供需要完整 NodeRequire 的场景使用） */
   readonly contextRequire: NodeRequire
@@ -114,6 +115,7 @@ export interface CompileContext {
  */
 export async function createCompileContext(
   params: CompileServeParams,
+  onConfigInput?: (input: unknown) => void,
 ): Promise<CompileContext> {
   const { command, options, configFile, onBuildStatus, registerCleanup } =
     params
@@ -124,13 +126,8 @@ export async function createCompileContext(
 
   const loadContextModule = <T>(id: string): T => contextRequire(id)
 
-  const resolveContextModule = (id: string): string | undefined => {
-    try {
-      return contextRequire.resolve(id)
-    } catch {
-      return undefined
-    }
-  }
+  const resolveContextModule = (id: string) =>
+    resolveOptionalDependency(contextRequire, id)
 
   // 1. 加载 package.json
   const contextPkg = await loadContextPkg(resolveContext)
@@ -152,6 +149,7 @@ export async function createCompileContext(
       options,
       env,
       command,
+      onConfigInput,
     })
   } catch (error) {
     envCleanup()
@@ -233,13 +231,18 @@ async function loadEnv(
     envInfo: {
       filePaths,
       loadedFiles,
-      keySources,
+      keySources: {
+        ...keySources,
+        PLATFORM: 'cli',
+        ...(mode !== undefined ? { MODE: 'cli' } : {}),
+      },
     },
     cleanup,
   }
 }
 
 async function loadUserConfig(params: {
+  onConfigInput?: (input: unknown) => void
   configFile?: string
   context: string
   options: CompileOptions
@@ -251,6 +254,7 @@ async function loadUserConfig(params: {
   const tempConfig = await resolveConfig({ configFile, context })
   if (!tempConfig) return undefined
 
+  let input: unknown = tempConfig
   if (isFunction(tempConfig)) {
     const opts: ConfigEnvPre = {
       mode: options.mode ?? '',
@@ -261,12 +265,14 @@ async function loadUserConfig(params: {
       },
       command,
     }
-    return configSchema.parse(await tempConfig(opts)) as UserConfig
+    input = await tempConfig(opts)
+  } else if (!isObject(tempConfig)) {
+    return undefined
   }
 
-  if (isObject(tempConfig)) {
-    return configSchema.parse(tempConfig as UserConfig) as UserConfig
-  }
-
-  return undefined
+  const userConfig = configSchema.parse(input) as UserConfig
+  // Zod fills defaults for some nested keys. Inspect needs to distinguish
+  // omitted values from explicit values equal to their defaults.
+  params.onConfigInput?.(input)
+  return userConfig
 }

@@ -39,8 +39,7 @@ function createNormalizedConfig(
     rspack: {
       plugins: [],
       loaders: [],
-      experiments: { import: [] },
-      moduleFederation: [],
+      experiments: { transformImport: [] },
       cdnOptions: { modules: [] },
       css: {},
     },
@@ -117,8 +116,6 @@ function createNormalizedConfig(
         ...base.rspack.experiments,
         ...(overrides?.rspack?.experiments ?? {}),
       },
-      moduleFederation:
-        overrides?.rspack?.moduleFederation ?? base.rspack.moduleFederation,
       cdnOptions: {
         ...base.rspack.cdnOptions,
         ...(overrides?.rspack?.cdnOptions ?? {}),
@@ -197,37 +194,6 @@ function readDefinePluginOptions(
 }
 
 describe('builtin framework plugins', () => {
-  it('只自动启用项目直接声明的样式插件，并优先使用配置中的同名插件', () => {
-    const sass = { name: '@ikaros-cli/plugin-sass', setup: vi.fn() }
-    const less = { name: '@ikaros-cli/plugin-less', setup: vi.fn() }
-    const ctx = {
-      ...createCompileContext(),
-      contextPkg: {
-        name: 'app',
-        version: '1.0.0',
-        devDependencies: { [sass.name]: '*', [less.name]: '*' },
-      },
-      userConfig: { plugins: [sass] },
-    }
-    vi.mocked(ctx.resolveContextModule).mockReturnValue('/project/less.mjs')
-    vi.mocked(ctx.loadContextModule).mockReturnValue({ default: () => less })
-
-    const plugins = createBuiltinPlugins(ctx)
-    expect(plugins).toContain(less)
-    expect(ctx.resolveContextModule).toHaveBeenCalledExactlyOnceWith(less.name)
-    expect(ctx.loadContextModule).toHaveBeenCalledExactlyOnceWith(
-      '/project/less.mjs',
-    )
-    const manager = createPluginManager({
-      compileContext: ctx,
-      builtinPlugins: plugins,
-      plugins: [sass],
-    })
-    expect(
-      manager.getPluginNames().filter((name) => name === sass.name),
-    ).toEqual([sass.name])
-  })
-
   it('应把 env 注入 import.meta.env 并保持 source.define 为裸 key', async () => {
     const ctx = createCompileContext()
     Object.assign(ctx, {
@@ -304,9 +270,9 @@ describe('builtin framework plugins', () => {
               },
             ],
           },
-          moduleFederation: [{ name: 'remote-app' } as never],
           plugins: [{ name: 'user-rspack-plugin' } as never],
         },
+        federation: { name: 'remote-app', role: 'host' },
       }),
     )
 
@@ -344,10 +310,10 @@ describe('builtin framework plugins', () => {
     expect(pluginNames).toContain('CompressionPlugin')
     expect(pluginNames).toContain('CdnPlugin')
     expect(
-      pluginNames.some((name) =>
+      pluginNames.filter((name) =>
         name.toLowerCase().includes('modulefederation'),
       ),
-    ).toBe(true)
+    ).toHaveLength(1)
     expect(
       pluginNames.some((name) =>
         name.toLowerCase().includes('circulardependencyrspackplugin'),
@@ -522,8 +488,8 @@ describe('builtin framework plugins', () => {
               },
             ],
           },
-          moduleFederation: [{ name: 'remote-app' } as never],
         },
+        federation: { name: 'remote-app', role: 'host' },
       }),
     )
 

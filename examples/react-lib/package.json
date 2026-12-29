@@ -9,8 +9,7 @@
     ".": {
       "import": "./dist/ikaros-react-lib-example.mjs",
       "require": "./dist/ikaros-react-lib-example.umd.cjs"
-    },
-    "./style.css": "./dist/ikaros-react-lib-example.css"
+    }
   },
   "files": [
     "dist"

@@ -33,16 +33,28 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.27.1 --activate
 
-      - name: Install dependencies
+      - name: Install dependencies and build workspace via postinstall
         run: pnpm install --frozen-lockfile
 
       - name: Test
         run: pnpm test
 
-      - name: Build
-        run: pnpm build
+      - name: Test inspect diagnostics and Rsdoctor
+        run: pnpm test:diagnostics
+
+      - name: Test packed public contracts and adapter versions
+        run: pnpm test:contracts:consumer
+
+      - name: Test packed style loaders with npm and pnpm
+        run: pnpm test:styles:consumer
 
       - name: Example smoke
         env:
           IKAROS_RUN_EXAMPLE_SMOKE: '1'
         run: pnpm --filter @ikaros-cli/ikaros exec vitest run tests/examples/examples-smoke.test.ts
+
+      - name: Framework and federation browser integration
+        run: |
+          pnpm exec playwright-core install --with-deps --only-shell chromium
+          pnpm test:framework:browser
+          pnpm test:federation:browser

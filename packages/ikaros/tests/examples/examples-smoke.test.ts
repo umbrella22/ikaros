@@ -4,7 +4,6 @@ import {
   globSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -43,26 +42,25 @@ afterEach(() => {
 
 describe('examples smoke', () => {
   smokeIt(
-    '自动发现三个插件并编译五种样式扩展',
+    '应用只安装编译器即可编译五种样式扩展',
     async () => {
-      const cwd = mkdtempSync(join(tmpdir(), 'ikaros-style-plugins-'))
+      const cwd = mkdtempSync(join(tmpdir(), 'ikaros-style-compilers-'))
       try {
-        const modules = join(cwd, 'node_modules/@ikaros-cli')
-        mkdirSync(modules, { recursive: true })
+        const modules = join(cwd, 'node_modules')
+        mkdirSync(modules)
         const dependencies: Record<string, string> = {}
-        for (const name of ['sass', 'less', 'stylus']) {
-          const pkg = `plugin-${name}`
+        for (const name of ['sass-embedded', 'less', 'stylus']) {
           symlinkSync(
-            join(repoRoot, 'packages/contrlibs', pkg),
-            join(modules, pkg),
+            join(repoRoot, 'packages/ikaros/node_modules', name),
+            join(modules, name),
             'junction',
           )
-          dependencies[`@ikaros-cli/${pkg}`] = '*'
+          dependencies[name] = '*'
         }
         writeFileSync(
           join(cwd, 'package.json'),
           JSON.stringify({
-            name: 'style-plugins-example',
+            name: 'style-compilers-example',
             version: '1.0.0',
             devDependencies: dependencies,
           }),
@@ -118,38 +116,58 @@ describe('examples smoke', () => {
     60_000,
   )
 
-  smokeIt.each(examples)('$name build 输出关键产物', async (example) => {
-    const cwd = join(repoRoot, example.dir)
+  smokeIt.each(examples)(
+    '$name build 输出关键产物',
+    async (example) => {
+      const cwd = join(repoRoot, example.dir)
 
-    await runCommand('pnpm', ['exec', 'ikaros', 'build', '-m', 'dev'], cwd)
+      await runCommand('pnpm', ['exec', 'ikaros', 'build', '-m', 'dev'], cwd)
 
-    expect(existsSync(join(cwd, 'dist', 'index.html'))).toBe(true)
-  }, 60_000)
+      expect(existsSync(join(cwd, 'dist', 'index.html'))).toBe(true)
+    },
+    60_000,
+  )
 
-  smokeIt.each(examples)('$name dev server 可响应', async (example) => {
-    const cwd = join(repoRoot, example.dir)
-    const child = spawn('pnpm', ['exec', 'ikaros', '-m', 'dev'], {
-      cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    running.push({
-      kill: () => child.kill('SIGTERM'),
-    })
+  smokeIt.each([
+    ...examples,
+    { name: 'rspack vue2.7', dir: 'examples/vue2.7' },
+  ])(
+    '$name dev server 可响应',
+    async (example) => {
+      const cwd = join(repoRoot, example.dir)
+      const child = spawn('pnpm', ['run', 'dev'], {
+        cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      running.push({
+        kill: () => child.kill('SIGTERM'),
+      })
 
-    await waitForHttp('http://127.0.0.1:3000/', 30_000)
-  }, 60_000)
+      await waitForHttp('http://127.0.0.1:3000/', 30_000)
+    },
+    60_000,
+  )
 
-  smokeIt.each(libraryExamples)('$name build 输出库文件', async (example) => {
-    const cwd = join(repoRoot, example.dir)
+  smokeIt.each(libraryExamples)(
+    '$name build 生成 package.json 声明的所有入口',
+    async (example) => {
+      const cwd = join(repoRoot, example.dir)
 
-    await runCommand('pnpm', ['exec', 'ikaros', 'build', '-m', 'dev'], cwd)
+      await runCommand('pnpm', ['exec', 'ikaros', 'build', '-m', 'dev'], cwd)
 
-    const outputDir = join(cwd, 'dist')
-    expect(existsSync(outputDir)).toBe(true)
-    expect(
-      readdirSync(outputDir).some((file) => /\.(mjs|cjs|js)$/.test(file)),
-    ).toBe(true)
-  }, 60_000)
+      const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
+      const entries = Object.values<string | Record<string, string>>(
+        pkg.exports,
+      )
+      const targets = entries.flatMap((entry) =>
+        typeof entry === 'string' ? [entry] : Object.values(entry),
+      )
+      for (const target of new Set([pkg.main, pkg.module, ...targets])) {
+        expect(existsSync(join(cwd, target)), target).toBe(true)
+      }
+    },
+    60_000,
+  )
 })
 
 function readBuiltCss(cwd: string): string {
@@ -159,7 +177,11 @@ function readBuiltCss(cwd: string): string {
     .join('\n')
 }
 
-function runCommand(command: string, args: string[], cwd: string): Promise<void> {
+function runCommand(
+  command: string,
+  args: string[],
+  cwd: string,
+): Promise<void> {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(command, args, {
       cwd,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createBuildPlan, type BuildPlan } from '../../src/node/build-plan'
 import { createLibraryRspackConfigs } from '../../src/node/bundler/rspack/create-library-rspack-config'
-import type { CreateConfigParams } from '../../src/node/bundler/types'
+import type { CreateBuildPlanParams } from '../../src/node/build-plan'
 import type { NormalizedConfig } from '../../src/node/config/normalize-config'
 
 type DeepPartial<T> = {
@@ -71,8 +71,7 @@ const createMinimalConfig = (
     rspack: {
       plugins: [],
       loaders: [],
-      experiments: { import: [] },
-      moduleFederation: [],
+      experiments: { transformImport: [] },
       cdnOptions: { modules: [] },
       css: {},
     },
@@ -128,8 +127,6 @@ const createMinimalConfig = (
         ...base.rspack.experiments,
         ...(overrides?.rspack?.experiments ?? {}),
       },
-      moduleFederation:
-        overrides?.rspack?.moduleFederation ?? base.rspack.moduleFederation,
       cdnOptions: {
         ...base.rspack.cdnOptions,
         ...(overrides?.rspack?.cdnOptions ?? {}),
@@ -164,7 +161,7 @@ const createMinimalConfig = (
 }
 
 const createLibraryPlan = (
-  overrides?: Omit<Partial<CreateConfigParams>, 'config'> & {
+  overrides?: Omit<Partial<CreateBuildPlanParams>, 'config'> & {
     config?: DeepPartial<NormalizedConfig>
   },
 ): BuildPlan => {

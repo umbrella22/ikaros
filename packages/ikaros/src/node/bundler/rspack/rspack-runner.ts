@@ -21,7 +21,7 @@ type RspackWatchingLike = {
 import type { BuildStatus } from '../types'
 import type { CleanupFn } from '../../watchdog/cleanup-registry'
 
-export type RunRspackBuildOptions = {
+type RunRspackBuildOptions = {
   onBuildStatus?: (status: BuildStatus) => void
 }
 
@@ -47,7 +47,7 @@ function formatRspackErrors(stats: StatsLike): string {
 
 export function runRspackBuild(
   config: Configuration | Configuration[],
-  options?: WatchRspackBuildOptions,
+  options?: RunRspackBuildOptions,
 ): Promise<string | undefined> {
   const { onBuildStatus } = options ?? {}
 
@@ -143,9 +143,7 @@ export function watchRspackBuild(
     let watching: RspackWatchingLike | undefined
     let pendingClose: ((watching: RspackWatchingLike) => void) | undefined
 
-    const closeWatchingOnce = (
-      onClose: (error?: Error | null) => void,
-    ) => {
+    const closeWatchingOnce = (onClose: (error?: Error | null) => void) => {
       if (closed) {
         onClose()
         return
@@ -256,12 +254,4 @@ export function watchRspackBuild(
         }),
     )
   })
-}
-
-export type RspackCompiler = ReturnType<typeof rspack>
-
-export function createRspackCompiler(
-  config: Configuration | Configuration[],
-): RspackCompiler {
-  return rspack(config)
 }

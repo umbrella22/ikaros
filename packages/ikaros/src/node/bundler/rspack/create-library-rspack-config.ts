@@ -10,6 +10,7 @@ import type {
 import { rspack } from '@rspack/core'
 
 import type { BuildPlan } from '../../build-plan'
+import { rspackTsConfig } from '../../compile/web/rspack-config-sections'
 import type { LibraryConfig, LibraryFormat } from '../../config/user-config'
 import { DEFAULT_OUT_DIR, extensions } from '../../shared/constants'
 import { CreateLoader, CreatePlugins } from './loader-plugin-helper'
@@ -225,6 +226,7 @@ const createSingleFormatConfig = (params: {
       ? ['web', 'es2015']
       : ['web', 'es2015', `browserslist:${source.browserslist}`],
     resolve: {
+      ...rspackTsConfig(plan),
       alias: {
         ...source.alias,
       },

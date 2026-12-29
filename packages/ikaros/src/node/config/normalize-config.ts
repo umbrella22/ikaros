@@ -1,3 +1,9 @@
+import {
+  federationConfigBoundary,
+  getFederationRole,
+  inferredRole,
+} from '../federation/config'
+import type { FederationConfig } from '../federation/types'
 import type { ServerOptions as HttpsServerOptions } from 'node:https'
 
 import type {
@@ -28,10 +34,10 @@ import {
 import { mergeConfig } from './merge-config'
 import type {
   Bundler,
+  DevConfig,
   ElectronConfig,
   IkarosPlugin,
   LibraryConfig,
-  ModuleFederationOptions,
   UserConfig,
 } from './user-config'
 
@@ -42,7 +48,6 @@ export interface NormalizedRspackConfig {
   swc?: SwcLoaderOptions
   loaders: Loader[]
   experiments: RspackExperiments
-  moduleFederation: ModuleFederationOptions[]
   cdnOptions: CdnPluginOptions
   css: CssLoaderOptions
 }
@@ -53,7 +58,10 @@ export interface NormalizedViteConfig {
   configFile: string | false
 }
 
-export interface NormalizedServerConfig {
+export interface NormalizedServerConfig extends Pick<
+  DevConfig,
+  'host' | 'static'
+> {
   port: number
   proxy: ServerProxy
   https: boolean | HttpsServerOptions
@@ -71,6 +79,7 @@ export interface NormalizedBuildConfig {
 }
 
 export interface NormalizedResolveConfig {
+  tsconfig?: string
   alias: Record<string, string>
   extensions: string[]
 }
@@ -89,6 +98,10 @@ export interface NormalizedConfig {
   build: NormalizedBuildConfig
   resolve: NormalizedResolveConfig
   library: LibraryConfig | null
+  federation?: FederationConfig & {
+    role: NonNullable<FederationConfig['role']>
+  }
+  explicitBase?: boolean
   electron: ElectronConfig
   base: string
   port: number
@@ -135,7 +148,7 @@ export interface NormalizeConfigParams {
   resolvedPort?: number
 }
 
-const DEFAULT_BUILD_CONFIG: NormalizedBuildConfig = {
+export const DEFAULT_BUILD_CONFIG: NormalizedBuildConfig = {
   base: DEFAULT_BASE_PATH,
   assetsDir: '',
   gzip: false,
@@ -152,7 +165,6 @@ const DEFAULT_RSPACK_CONFIG: NormalizedRspackConfig = {
   experiments: {
     transformImport: [],
   },
-  moduleFederation: [],
   cdnOptions: {
     modules: [],
   },
@@ -241,10 +253,11 @@ export function explainNormalizedConfig(params: {
   command: Command
   userConfig?: UserConfig
   sourceUserConfig?: UserConfig
+  beforeConfigHooks?: UserConfig
   normalizedConfig: NormalizedConfig
   baseNormalizedConfig?: NormalizedConfig
 }): NormalizeConfigDiagnostics {
-  const { command, userConfig, normalizedConfig } = params
+  const { command, userConfig, normalizedConfig, beforeConfigHooks } = params
   const sourceUserConfig = params.sourceUserConfig ?? userConfig
   const baseConfig = params.baseNormalizedConfig ?? normalizedConfig
   const baseIsExternal = /^https?:/i.test(normalizedConfig.base)
@@ -255,19 +268,50 @@ export function explainNormalizedConfig(params: {
         : 'accepted'
       : 'skipped'
 
+  function configDecision<T extends string | number>(
+    field: string,
+    value: T,
+    input: T | undefined,
+    before: T | undefined,
+    current: T | undefined,
+  ): ExplainableDecision<T> {
+    if (beforeConfigHooks && before !== current) {
+      return {
+        value,
+        source: 'plugin.modifyIkarosConfig',
+        reason: `插件在 modifyIkarosConfig 阶段修改了 ${field}，解析为 ${value}`,
+        overriddenFrom: before,
+      }
+    }
+    if (input !== undefined)
+      return {
+        value,
+        source: 'user.' + field,
+        reason: `读取 userConfig.${field}=${value}`,
+      }
+    if (field === 'dev.port' && command === Command.SERVER) {
+      return {
+        value,
+        source: 'detect-port',
+        reason: `未配置 dev.port，从默认端口 ${DEFAULT_PORT} 起探测到可用端口 ${value}`,
+      }
+    }
+    return {
+      value,
+      source: 'default.' + field,
+      reason: `未配置 ${field}，使用默认值 ${value}`,
+    }
+  }
+
   const target = withPluginOverride({
     field: 'target',
-    decision: {
-      value: baseConfig.target,
-      source:
-        sourceUserConfig?.app?.target !== undefined
-          ? 'user.app.target'
-          : 'default.app.target',
-      reason:
-        sourceUserConfig?.app?.target !== undefined
-          ? `读取 userConfig.app.target=${baseConfig.target}`
-          : `未配置 app.target，使用默认值 ${baseConfig.target}`,
-    },
+    decision: configDecision(
+      'app.target',
+      baseConfig.target,
+      sourceUserConfig?.app?.target,
+      beforeConfigHooks?.app?.target,
+      userConfig?.app?.target,
+    ),
     value: normalizedConfig.target,
     baseValue: baseConfig.target,
   })
@@ -285,41 +329,26 @@ export function explainNormalizedConfig(params: {
 
   const base = withPluginOverride({
     field: 'output.base',
-    decision: {
-      value: baseConfig.base,
-      source:
-        sourceUserConfig?.output?.base !== undefined
-          ? 'user.output.base'
-          : 'default.output.base',
-      reason:
-        sourceUserConfig?.output?.base !== undefined
-          ? `读取 userConfig.output.base=${baseConfig.base}`
-          : `未配置 output.base，使用默认值 ${baseConfig.base}`,
-    },
+    decision: configDecision(
+      'output.base',
+      baseConfig.base,
+      sourceUserConfig?.output?.base,
+      beforeConfigHooks?.output?.base,
+      userConfig?.output?.base,
+    ),
     value: normalizedConfig.base,
     baseValue: baseConfig.base,
   })
 
-  let portSource: string
-  let portReason: string
-  if (sourceUserConfig?.dev?.port !== undefined) {
-    portSource = 'user.dev.port'
-    portReason = `读取 userConfig.dev.port=${baseConfig.port}`
-  } else if (command === Command.SERVER) {
-    portSource = 'detect-port'
-    portReason = `未配置 dev.port，从默认端口 ${DEFAULT_PORT} 起探测到可用端口 ${baseConfig.port}`
-  } else {
-    portSource = 'default.dev.port'
-    portReason = `构建模式未配置 dev.port，使用默认值 ${baseConfig.port}`
-  }
-
   const port = withPluginOverride({
     field: 'dev.port',
-    decision: {
-      value: baseConfig.port,
-      source: portSource,
-      reason: portReason,
-    },
+    decision: configDecision(
+      'dev.port',
+      baseConfig.port,
+      sourceUserConfig?.dev?.port,
+      beforeConfigHooks?.dev?.port,
+      userConfig?.dev?.port,
+    ),
     value: normalizedConfig.port,
     baseValue: baseConfig.port,
   })
@@ -371,9 +400,9 @@ export function explainNormalizedConfig(params: {
     },
     port: {
       ...port,
-      requestedPort: sourceUserConfig?.dev?.port ?? DEFAULT_PORT,
+      requestedPort: userConfig?.dev?.port ?? DEFAULT_PORT,
       autoDetected:
-        command === Command.SERVER && sourceUserConfig?.dev?.port === undefined,
+        command === Command.SERVER && userConfig?.dev?.port === undefined,
     },
     framework: {
       react,
@@ -390,6 +419,8 @@ export async function normalizeConfig(
   const userConfig = params.userConfig ?? {}
   const isElectron = Boolean(params.isElectron)
 
+  const { federation } = federationConfigBoundary.partial().parse(userConfig)
+  const role = federation && getFederationRole(federation)
   const bundler = userConfig.bundle?.adapter ?? 'rspack'
   const build: NormalizedBuildConfig = {
     ...DEFAULT_BUILD_CONFIG,
@@ -420,11 +451,18 @@ export async function normalizeConfig(
 
   const server: NormalizedServerConfig = {
     port,
+    ...(userConfig.dev?.host !== undefined
+      ? { host: userConfig.dev.host }
+      : {}),
+    ...(userConfig.dev?.static ? { static: { ...userConfig.dev.static } } : {}),
     proxy: userConfig.dev?.proxy,
     https: userConfig.dev?.https ?? false,
   }
 
   const resolve: NormalizedResolveConfig = {
+    ...(userConfig.source?.tsconfig && {
+      tsconfig: userConfig.source.tsconfig,
+    }),
     alias: {
       '@': resolveContext('src'),
       ...(userConfig.source?.alias ?? {}),
@@ -440,7 +478,6 @@ export async function normalizeConfig(
       DEFAULT_RSPACK_CONFIG.experiments,
       userConfig.bundle?.rspack?.experiments,
     ),
-    moduleFederation: normalizeList(userConfig.bundle?.rspack?.moduleFederation),
     cdnOptions: mergeConfig(
       DEFAULT_RSPACK_CONFIG.cdnOptions,
       userConfig.bundle?.rspack?.cdn,
@@ -468,6 +505,9 @@ export async function normalizeConfig(
     library: userConfig.library ?? null,
     electron: userConfig.electron ?? {},
     base: build.base,
+    ...(userConfig.output?.base !== undefined ? { explicitBase: true } : {}),
+    ...(federation && role ? { federation: { ...federation, role } } : {}),
+    ...(federation && !federation.role ? { [inferredRole]: role } : {}),
     port,
     browserslist,
     isVue,

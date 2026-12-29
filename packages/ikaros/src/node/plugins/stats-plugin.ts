@@ -206,11 +206,15 @@ export default class StatsPlugin implements RspackPluginInstance {
   private getHostList() {
     const { plan, compiler } = this
     const { devServer } = compiler.options
+    // Electron main and preload run in watch mode without an HTTP server.
+    if (!devServer) return []
 
+    const userPort = Number(devServer.port)
+    if (!Number.isInteger(userPort) || userPort < 1 || userPort > 65535) {
+      return []
+    }
     const userHttps =
-      !!devServer &&
-      (devServer.server === 'https' || typeof devServer.server === 'object')
-    const userPort = Number(devServer ? devServer.port : undefined)
+      devServer.server === 'https' || typeof devServer.server === 'object'
 
     let hosts: string[] = []
     let urlPath = ''
@@ -294,7 +298,7 @@ export default class StatsPlugin implements RspackPluginInstance {
     compiler.hooks.done.intercept({
       name: PLUGIN_NAME,
       call: (stats: Stats) => {
-        console.clear()
+        if (hosts.length) console.clear()
 
         const statsJson = stats.toJson({
           preset: 'errors-warnings',
@@ -315,7 +319,7 @@ export default class StatsPlugin implements RspackPluginInstance {
           }
 
           const infraWarnings =
-            this.plan?.log?.level === 'quiet'
+            this.plan?.log.level === 'quiet'
               ? undefined
               : this.getInfraWarnings(statsJson)
           if (infraWarnings) {
@@ -323,12 +327,14 @@ export default class StatsPlugin implements RspackPluginInstance {
             console.log()
           }
 
-          const { name, version } = cliPackageJson
-          let hostTips = `${cyan(`${name} v${version}`)} entry address:\n\n`
-          for (const host of hosts) {
-            hostTips += blue(`    ${host}\n`)
+          if (hosts.length) {
+            const { name, version } = cliPackageJson
+            let hostTips = `${cyan(`${name} v${version}`)} entry address:\n\n`
+            for (const host of hosts) {
+              hostTips += blue(`    ${host}\n`)
+            }
+            console.log(gray(hostTips))
           }
-          console.log(gray(hostTips))
         }
 
         console.log(this.getEndTips(statsJson, this.getCurrentEndCompileTime()))
@@ -387,7 +393,7 @@ export default class StatsPlugin implements RspackPluginInstance {
           }
 
           const infraWarnings =
-            this.plan?.log?.level === 'quiet'
+            this.plan?.log.level === 'quiet'
               ? undefined
               : this.getInfraWarnings(statsJson)
           if (infraWarnings) {

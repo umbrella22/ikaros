@@ -1,170 +1,121 @@
 # ikaros
 
-ikaros 是一个以 Rspack 为默认引擎的前端构建工具。它提供统一的配置文件、插件系统、可检查的构建计划，以及按需接入的 Vite 和 Electron 能力。
+**ikaros 是面向 Web、微前端和 Electron 的 Rspack 优先构建工具。** 每个构建目标都有一份可检查的 `BuildPlan`。你可以追踪插件如何修改配置，统一构建 Electron 三端，或把多个独立发布的 Remote 组装到同一份交付目录。
 
-ikaros 的配置原则是：默认路径尽量低心智，常规项目少写配置即可运行；高级路径保留底层能力，熟悉 bundler 的用户可以继续透传 Rspack/Vite/SWC 等原生配置。
+| 项目需求                                                        | 可以先看                                                                       |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 使用 Rspack 快速搭建常规 Web 应用                               | [Rsbuild](https://rsbuild.dev/)                                                |
+| 使用 Vite 构建 Electron 渲染进程                                | [electron-vite-template](https://github.com/umbrella22/electron-vite-template) |
+| 用 Rspack 构建 Electron 的 main、preload 和 renderer            | [electron-vue-template](https://github.com/umbrella22/electron-vue-template)   |
+| 按目标排查构建配置，编排 Electron 三端，或校验并交付离线 Remote | [ikaros](https://github.com/umbrella22/ikaros)                                 |
 
-## 特性
+## 从一份构建计划开始
 
-- 默认使用 Rspack，适合应用和库构建。
-- 可选 Vite adapter，通过独立包按需加载。
-- 可选 Electron desktopClient platform，main/preload 固定 Rspack，renderer 跟随用户选择的 bundler。
-- v3 语义化配置：`app`、`bundle`、`source`、`dev`、`output` 等命名空间清晰分层。
-- `inspect` 输出 normalized config、BuildPlan、bundler config 与插件修改链路。
-- 插件优先使用 BuildPlan 和语义 Rspack rule/plugin API，底层 bundler config hook 作为高级出口。
-
-## 安装
+在已安装 ikaros 的项目中，执行以下命令即可检查生产构建配置，无需启动服务或写出构建产物。
 
 ```bash
-pnpm add -D @ikaros-cli/ikaros
+pnpm exec ikaros inspect --command build --mode release -o ikaros.inspect.json
+pnpm exec ikaros inspect --mode release --explain output.base
+pnpm exec ikaros inspect --diff development release
+pnpm exec ikaros inspect --mode release --redact -o summary.json
 ```
 
-要求：
+从 `normalizedConfig` 查看默认值，用 `diagnostics.pluginTraces` 追踪插件，再按 `buildPlans` 中的目标 ID 查找 `diagnostics.planDiagnostics` 和 `bundlerConfigs`。例如，Web 项目的配置在 `bundlerConfigs.web`，桌面渲染进程的配置在 `bundlerConfigs["electron-renderer"]`。完整报告、字段解释和模式差异可能包含环境变量。给同事排障时可用 `--redact` 生成省略配置值的摘要，详见[工程诊断](packages/ikaros/readme.md#inspect)。
 
-- Node.js >= 24.0.0
-- pnpm >= 9.5.0
+### Electron 三端
 
-开发本仓库需使用 Node.js `^24.0.0 || >=26.0.0` 和
-`packageManager` 指定的 pnpm 11.27.1，以满足构建工具链的要求。
-
-Rspack 内置普通 CSS 支持。用到哪种预处理器，就在应用的 `package.json` 所在目录安装对应插件。ikaros 会在开发、构建和 `inspect` 时自动启用它。每个插件自带 loader 和编译器。
-
-| 样式文件 | 安装指令 |
-| --- | --- |
-| `.sass`、`.scss` | `pnpm add -D @ikaros-cli/plugin-sass` |
-| `.less` | `pnpm add -D @ikaros-cli/plugin-less` |
-| `.styl`、`.stylus` | `pnpm add -D @ikaros-cli/plugin-stylus` |
-
-已有项目可以用对应插件替换直接安装的 loader 和编译器。`bundle.rspack.css.sass`、`.less`、`.stylus` 继续接受各自的 loader 选项。
-
-Vite 项目使用原生 CSS 预处理。在应用中按需安装 `sass-embedded`、`less` 或 `stylus`，通过 `bundle.vite.config.css.preprocessorOptions` 配置。
-
-其他 Rspack 可选功能按需安装依赖。
-
-| 功能 | 安装指令 |
-| --- | --- |
-| `output.report` 构建分析 | `pnpm add -D @rsdoctor/rspack-plugin` |
-| `output.gzip` 压缩 | `pnpm add -D compression-webpack-plugin` |
-| `bundle.rspack.moduleFederation` | `pnpm add -D @module-federation/enhanced` |
-
-## 快速开始
-
-创建 `ikaros.config.mjs`：
-
-```js
-import { defineConfig } from '@ikaros-cli/ikaros'
-
-export default defineConfig({
-  // 只有需要修改默认值时才写配置。
-  // 不配置时默认使用 Rspack、3000 端口、dist 输出目录。
-})
+```bash
+pnpm exec ikaros inspect --platform desktopClient -o desktop.inspect.json
+pnpm exec ikaros build --platform desktopClient
 ```
 
-当项目需要 Vite 特有选项时，可在 `bundle.vite.config` 提供原生配置；需要复用
-已有配置文件时，显式设置 `bundle.vite.configFile`。默认不会加载 `vite.config.*`，
-因此项目始终只有一条默认配置路径。
+[desktopClient](packages/platforms/desktop-client/README.md) 在一次构建中生成 `electron-main`、`electron-preload` 和 `electron-renderer` 三份计划。前两者固定使用 Rspack，渲染进程跟随 `bundle.adapter`。开发时统一管理文件监听、渲染服务和 Electron 进程。
+
+### Module Federation 离线交付
+
+在 Host 的 `ikaros.config.mjs` 中引用共享依赖契约和已构建的 Remote 目录。
 
 ```js
-import { defineConfig } from '@ikaros-cli/ikaros'
-import { defineViteConfig } from '@ikaros-cli/ikaros-bundler-vite'
-
-export default defineConfig({
-  bundle: {
-    adapter: 'vite',
-    vite: {
-      config: defineViteConfig({
-        server: { host: '127.0.0.1' },
-      }),
-      configFile: './vite.config.ts',
-    },
+export default {
+  output: { base: '/suite/' },
+  federation: {
+    name: 'shell',
+    role: 'host',
+    sharedContract: { file: './shared.json' },
+    strictVersionCheck: 'error',
+    bundleRemotes: [{ name: 'catalog', from: { dir: '../catalog/dist' } }],
   },
-})
+}
 ```
 
-React/Vue 的 Rspack 编译配置由可选插件提供，避免 core 内置框架预设：
+构建时检查本地依赖版本，再用已构建的 Remote 清单双向核对共享版本要求和单例设置。交付报告 `federation-delivery.json` 记录每个 Remote 的版本、检查结果和文件摘要，可用于[核对部署副本](packages/ikaros/readme.md#模块联邦)。全部资源写入成功后再发布 `remotes-manifest.json`。部署后，Host 在启动时加载索引并注册 Remote。参见[契约、异步启动和深层路由示例](packages/ikaros/readme.md#模块联邦)。支持 Rspack Web 应用和通过 HTTP(S) 加载的 Electron 渲染进程。
+
+## 运行 v4
+
+使用 Node.js `^24.0.0 || >=26.0.0` 和仓库指定的 pnpm 11.27.1，可直接运行本地源码示例。
 
 ```bash
-pnpm add -D @ikaros-cli/plugin-react
-pnpm add -D @ikaros-cli/plugin-vue
-```
-
-启动开发服务：
-
-```bash
-pnpm exec ikaros --mode development
-```
-
-构建生产产物：
-
-```bash
-pnpm exec ikaros build --mode release
-```
-
-检查配置链路：
-
-```bash
+pnpm install --frozen-lockfile
+cd examples/vue3
 pnpm exec ikaros inspect -o ikaros.inspect.json
+pnpm exec ikaros build
+pnpm exec ikaros server
 ```
 
-## 使用 Vite
-
-Vite 是可选 adapter。需要时在项目中安装：
+在已有应用中，CLI 需要 Node.js 24 或更高版本。普通 Web 项目提供 `index.html` 和 `src/index.js` 或 `src/index.ts` 即可使用默认配置。
 
 ```bash
-pnpm add -D @ikaros-cli/ikaros-bundler-vite vite
+pnpm add -D @ikaros-cli/ikaros@4
 ```
 
-```js
-import { defineConfig } from '@ikaros-cli/ikaros'
-import vue from '@vitejs/plugin-vue'
+| 可选功能                        | 应用依赖                                                                                                         |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| React 或 Vue 的 Rspack 编译支持 | 按需安装 `@ikaros-cli/plugin-react@4` 或 `@ikaros-cli/plugin-vue@4` 并[注册插件](packages/ikaros/readme.md#配置) |
+| Electron                        | `pnpm add -D @ikaros-cli/ikaros-platform-desktop-client@4 electron`                                              |
+| 模块联邦                        | `pnpm add -D @module-federation/enhanced`                                                                        |
+| 复用 Vite 插件或原生配置        | `pnpm add -D @ikaros-cli/ikaros-bundler-vite@4 vite`                                                             |
 
-export default defineConfig({
-  bundle: {
-    adapter: 'vite',
-    vite: {
-      plugins: [vue()],
-    },
-  },
-})
-```
+[Vite 适配器](packages/adapters/vite/readme.md) 是可选的兼容入口。显式设置 `bundle.adapter: 'vite'` 后启用。Vite 使用原生样式选项和缓存目录，`inspect` 会列出当前目标不支持的能力。
 
-## 使用 Electron
+## 样式
 
-Electron 由可选 platform 包提供：
+普通 CSS 无需额外依赖。Rspack 已内置 loader，在应用目录安装所用语言的编译器即可。
 
-```bash
-pnpm add -D @ikaros-cli/ikaros-platform-desktop-client electron
-```
+| 文件               | 安装命令                                          |
+| ------------------ | ------------------------------------------------- |
+| `.scss`、`.sass`   | `pnpm add -D sass-embedded` 或 `pnpm add -D sass` |
+| `.less`            | `pnpm add -D less`                                |
+| `.styl`、`.stylus` | `pnpm add -D stylus`                              |
 
-```bash
-pnpm exec ikaros --platform desktopClient --mode development
-pnpm exec ikaros build --platform desktopClient --mode release
-```
+Rspack 已验证 Sass 1.70.0、1.107.1 和 2.2.0。两种 Sass 共存时默认选 `sass-embedded`。使用 Vite 适配器时请遵循 Vite 的编译器版本要求。Rspack 使用 `bundle.rspack.css` 传递 loader 选项，Vite 使用 `bundle.vite.config.css.preprocessorOptions`。详见[样式配置](packages/ikaros/readme.md#样式)。
 
-desktopClient 会生成三个 BuildPlan：
+## 升级到 v4
 
-- `electron-main`：Rspack
-- `electron-preload`：Rspack
-- `electron-renderer`：跟随 `bundle.adapter`
+[项目升级指南](docs/migration-v4.md)包含 v3.5 与 v4 配置对照、插件和桌面应用调整、真实消费端验收及故障排查。
 
-## 迁移 v2 配置
+- 将核心、已用的适配器、桌面平台和框架插件一起升到 v4。移除 `@ikaros-cli/plugin-sass`、`@ikaros-cli/plugin-less`、`@ikaros-cli/plugin-stylus` 及其注册代码，按上表安装编译器。
+- v4 移除了 `migrate-config` 和旧迁移 API。配置使用 `bundle.rspack.experiments.transformImport` 和顶层 `federation`。
+- 读取 `inspect` 结果时使用按计划 ID 索引的 `bundlerConfigs` 和 `diagnostics.planBundlerPluginNames`。自定义计划必须包含 `app.target` 和 `log.level`。Vite 配置工厂直接接收 `BuildPlan`。
+- Electron 开发进程使用 `RENDERER_PORT` 读取渲染服务端口。ikaros 不再写入 `PORT`。
 
-v3 不兼容 v2 顶层字段。可以先 dry-run：
+更多用法见[核心包文档](packages/ikaros/readme.md)，包括多页面、库构建、插件钩子和 CLI 选项。
 
-```bash
-pnpm exec ikaros migrate-config --config ./ikaros.config.mjs
-```
+## 在仓库验证改动
 
-写回原文件：
+在根目录运行 `pnpm build` 和 `pnpm test`。下面的命令分别检查 CLI 诊断、实际打包的消费端和浏览器运行时。
 
-```bash
-pnpm exec ikaros migrate-config --config ./ikaros.config.mjs --write
-```
+| 命令                           | 验收内容                                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `pnpm test:diagnostics`        | 使用隔离的 Rstest 1.0.0 执行 CLI 测试，核对字段来源、模式差异、脱敏结果和 Rsdoctor 资产数据 |
+| `pnpm test:contracts:consumer` | 打包五个 v4 包，在独立 ESM 项目中检查类型、三端计划及 v3.5 适配器拒绝路径                   |
+| `pnpm test:styles:consumer`    | npm、pnpm 和独立锁文件下的样式编译                                                          |
+| `pnpm test:framework:browser`  | Chromium 加载 React 18、React 19、Vue 3 及混合框架的生产包，验证挂载和交互                  |
+| `pnpm test:federation:browser` | 真实 Host 与 Remote 的共享实例、版本切换、交付报告、拒绝不兼容版本和桌面预检                |
 
-输出到新文件：
+Rstest 通过 `pnpm dlx` 单独运行，首次使用和独立消费测试需要访问 npm 仓库。测试工具不进入应用的依赖树。浏览器可用 `pnpm exec playwright-core install --only-shell chromium` 安装，也可设置 `IKAROS_CHROMIUM_PATH`。设置 `IKAROS_ELECTRON_PATH` 可额外验证真实 Electron HTTP 渲染窗口。
 
-```bash
-pnpm exec ikaros migrate-config --config ./ikaros.config.mjs --output ./ikaros.config.v3.mjs
-```
+## 发布
 
-更多配置、插件和迁移说明见 [packages/ikaros/readme.md](packages/ikaros/readme.md)。
+每个 npm 包使用独立的 Git tag，格式为 `<包名>@v<package.json 中的版本>`。合入 master 并通过 CI 后，将对应 tag 指向已验证的提交并单独推送。例如核心包 4.0.0 对应 `@ikaros-cli/ikaros@v4.0.0`。
+
+[Release](.github/workflows/release.yml) 校验包和版本，再调用 [Rescue Publish](.github/workflows/rescue.yml) 从该 tag 构建、通过 npm Trusted Publishing 发布并创建 GitHub Release。确认第二个工作流成功，并在 npm 核对版本。修改分支本身不会发包。

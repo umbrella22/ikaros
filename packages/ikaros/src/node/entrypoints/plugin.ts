@@ -18,4 +18,3 @@ export type {
   BuildPlanDiagnostic,
   BuildPlanTrace,
 } from '../build-plan'
-export { installRspackStylePreprocessor } from '../bundler/rspack/css-loaders-helper'

@@ -1,3 +1,4 @@
+import { federationCapability } from '../federation/build-plan'
 import type { AdapterCapability, BuildPlan, BuildPlanOutput } from './types'
 import { assertBuildPlansShape } from './build-plan-shape'
 
@@ -83,6 +84,12 @@ function isCapabilityEnabled(
   id: AdapterCapability['id'],
 ): boolean {
   switch (id) {
+    case 'federation':
+      return false
+    case 'dev.static':
+    case 'source.tsconfig':
+      // These capabilities are added only when configured.
+      return true
     case 'output.cache':
       return output.cache
     case 'output.gzip':
@@ -101,12 +108,47 @@ function isCapabilityEnabled(
 export function applyAdapterCapabilities(plans: BuildPlan[]): BuildPlan[] {
   return plans.map((plan) => {
     const capabilities = getAdapterCapabilities(plan)
+    const federation = federationCapability(plan)
+    if (federation) capabilities.push(federation)
+    if (plan.source.tsconfig) {
+      const supported = plan.bundler === 'rspack'
+      capabilities.push({
+        id: 'source.tsconfig',
+        status: supported ? 'supported' : 'unsupported',
+        message: supported
+          ? 'Rspack resolves TypeScript paths using resolve.tsConfig.'
+          : 'Use bundle.vite.config.resolve.alias for Vite path aliases.',
+      })
+    }
+    if (
+      plan.command === 'server' &&
+      plan.dev.static &&
+      (plan.target === 'web' || plan.target === 'electron-renderer')
+    ) {
+      const supported = plan.bundler === 'rspack'
+      capabilities.push({
+        id: 'dev.static',
+        status: supported ? 'supported' : 'unsupported',
+        message: supported
+          ? 'Rspack maps dev.static to devServer.static.'
+          : 'Use bundle.vite.config.publicDir for the Vite public directory. An independent static publicPath requires a Vite plugin.',
+      })
+    }
     const diagnostics = plan.diagnostics.filter(
       (diagnostic) => diagnostic.source !== 'adapter-capabilities',
     )
 
     for (const capability of capabilities) {
       if (
+        capability.id === 'federation' &&
+        capability.status === 'unsupported'
+      ) {
+        diagnostics.push({
+          level: 'error',
+          source: 'adapter-capabilities',
+          message: capability.message,
+        })
+      } else if (
         capability.status === 'unsupported' &&
         isCapabilityEnabled(plan.output, capability.id)
       ) {

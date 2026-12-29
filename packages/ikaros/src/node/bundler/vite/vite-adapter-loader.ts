@@ -29,7 +29,7 @@ class ViteAdapterError extends Error {
 const createMissingViteError = (): ViteAdapterError => {
   const pkg = '@ikaros-cli/ikaros-bundler-vite'
   const lines = [
-    `你启用了 bundler='vite'，但未安装可选依赖 ${pkg}。`,
+    `你启用了 bundle.adapter='vite'，但未安装可选依赖 ${pkg}。`,
     '',
     '请安装后重试：',
     `  pnpm add -D ${pkg}`,
@@ -109,7 +109,12 @@ export class ViteAdapterLoader implements BundlerAdapter<unknown> {
     assertNodeVersion()
 
     const pkg = '@ikaros-cli/ikaros-bundler-vite'
-    const resolvedPath = this.resolveContextModule(pkg)
+    let resolvedPath: string | undefined
+    try {
+      resolvedPath = this.resolveContextModule(pkg)
+    } catch (cause) {
+      throw createLoadFailedViteError(cause)
+    }
 
     if (!resolvedPath) {
       throw createMissingViteError()
@@ -123,21 +128,20 @@ export class ViteAdapterLoader implements BundlerAdapter<unknown> {
       throw createLoadFailedViteError(err)
     }
 
-    const exports =
-      (
-        mod as {
-          default?: { ViteBundlerAdapter: new () => LoadedViteAdapter }
-        }
-      ).default ?? mod
-
-    const AdapterClass = (
-      exports as { ViteBundlerAdapter: new () => LoadedViteAdapter }
-    ).ViteBundlerAdapter
+    const { adapterApiVersion, ViteBundlerAdapter: AdapterClass } = mod as {
+      adapterApiVersion?: number
+      ViteBundlerAdapter?: new () => LoadedViteAdapter
+    }
 
     if (typeof AdapterClass !== 'function') {
       throw createInvalidViteExportError()
     }
 
+    if (adapterApiVersion !== 4) {
+      throw new ViteAdapterError(
+        `[ikaros] Vite 需要 v4 适配器接口，请将 ${pkg} 升级到 v4。`,
+      )
+    }
     return new AdapterClass()
   }
 

@@ -12,14 +12,7 @@ import type { UserConfig } from './user-config'
 import { CONFIG_FILE_NAME, CONFIG_FILE_SUFFIXES } from '../shared/constants'
 
 type FileType =
-  | '.mjs'
-  | '.js'
-  | '.cjs'
-  | '.ts'
-  | '.mts'
-  | '.cts'
-  | '.json'
-  | '.yaml'
+  '.mjs' | '.js' | '.cjs' | '.ts' | '.mts' | '.cts' | '.json' | '.yaml'
 
 const EXECUTABLE_CONFIG_SUFFIXES = new Set<FileType>([
   '.mjs',
@@ -123,9 +116,7 @@ async function loadConfigAsExecutable(
   const configLoader = createConfigLoader(nativeModules)
   const loadedModule = wrapConfigLoadError(filePath, () => {
     return configLoader(filePath) as
-      | UserConfig
-      | { default?: UserConfig }
-      | undefined
+      UserConfig | { default?: UserConfig } | undefined
   })
 
   return unwrapConfigModuleNamespace(loadedModule)
@@ -399,17 +390,6 @@ async function resolveConfigNativeModules(filePath: string): Promise<string[]> {
   await collectConfigNativeModules(filePath, nativeModules, new Set())
 
   return [...nativeModules]
-}
-
-export async function resolveConfigWatchFiles({
-  configFile,
-  context,
-}: {
-  configFile?: string
-  context?: string
-}): Promise<string[]> {
-  return (await resolveConfigWatchFilesWithDiagnostics({ configFile, context }))
-    .files
 }
 
 export async function resolveConfigWatchFilesWithDiagnostics({

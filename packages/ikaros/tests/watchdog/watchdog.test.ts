@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  type Mock,
+} from 'vitest'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -10,6 +18,14 @@ import {
 
 // 用于等待文件系统事件传播 + 防抖
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function waitForRestart(onRestart: Mock, file: string) {
+  return vi.waitFor(
+    () =>
+      expect(onRestart).toHaveBeenCalledWith(expect.objectContaining({ file })),
+    { timeout: 2000 },
+  )
+}
 
 describe('Watchdog', () => {
   let tempDir: string
@@ -53,16 +69,10 @@ describe('Watchdog', () => {
       await wait(300)
       onRestart.mockClear()
 
-      // 修改配置文件
-      writeFileSync(
-        join(tempDir, 'ikaros.config.mjs'),
-        'export default { bundler: "vite" }',
-      )
+      const file = join(tempDir, 'ikaros.config.mjs')
+      writeFileSync(file, 'export default { bundle: { adapter: "vite" } }')
 
-      // 等待文件事件传播 + 防抖
-      await wait(500)
-
-      expect(onRestart).toHaveBeenCalled()
+      await waitForRestart(onRestart, file)
     } finally {
       await watchdog.close()
     }
@@ -80,13 +90,9 @@ describe('Watchdog', () => {
       await wait(300)
       onRestart.mockClear()
 
-      // 修改 env 文件
-      writeFileSync(join(tempDir, 'env', '.env'), 'FOO=updated')
-
-      // 等待文件事件传播 + 防抖
-      await wait(500)
-
-      expect(onRestart).toHaveBeenCalled()
+      const file = join(tempDir, 'env', '.env')
+      writeFileSync(file, 'FOO=updated')
+      await waitForRestart(onRestart, file)
     } finally {
       await watchdog.close()
     }
@@ -110,13 +116,9 @@ describe('Watchdog', () => {
       await wait(500)
       onRestart.mockClear()
 
-      writeFileSync(
-        join(tempDir, 'config.shared.mjs'),
-        'export default { a: 2 }',
-      )
-
-      await wait(500)
-
+      const file = join(tempDir, 'config.shared.mjs')
+      writeFileSync(file, 'export default { a: 2 }')
+      await waitForRestart(onRestart, file)
       expect(onRestart).toHaveBeenCalledTimes(1)
     } finally {
       await watchdog.close()
@@ -228,14 +230,9 @@ describe('Watchdog', () => {
       onRestart.mockClear()
       onRestart.mockRejectedValue(new Error('restart failed'))
 
-      writeFileSync(
-        join(tempDir, 'ikaros.config.mjs'),
-        'export default { changed: true }',
-      )
-
-      await wait(500)
-
-      expect(onRestart).toHaveBeenCalled()
+      const file = join(tempDir, 'ikaros.config.mjs')
+      writeFileSync(file, 'export default { changed: true }')
+      await waitForRestart(onRestart, file)
     } finally {
       await watchdog.close()
     }
@@ -306,10 +303,7 @@ describe('Watchdog', () => {
       onRestart.mockClear()
 
       writeFileSync(customConfig, 'export default { updated: true }')
-
-      await wait(500)
-
-      expect(onRestart).toHaveBeenCalled()
+      await waitForRestart(onRestart, customConfig)
     } finally {
       await watchdog.close()
     }
@@ -347,8 +341,9 @@ describe('Watchdog', () => {
         'export default { a: 3 }',
       )
 
-      // 等待防抖 + awaitWriteFinish 完成
-      await wait(1200)
+      await waitForRestart(onRestart, join(isolatedDir, 'ikaros.config.mjs'))
+      // 再观察一个防抖窗口，确保没有第二次回调。
+      await wait(500)
 
       // 应只触发一次重启（防抖合并）
       expect(onRestart).toHaveBeenCalledTimes(1)

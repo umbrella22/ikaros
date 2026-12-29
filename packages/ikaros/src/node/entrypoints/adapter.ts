@@ -18,6 +18,7 @@ export type {
   BuildPlanDev,
   BuildPlanDiagnostic,
   BuildPlanEntry,
+  BuildPlanFederation,
   BuildPlanOutput,
   BuildPlanSource,
   BuildPlanTrace,
@@ -33,3 +34,5 @@ export type {
 export { logger } from '../shared/logger'
 
 export { createBuildPlan, type CreateBuildPlanParams } from '../build-plan'
+
+export { preflightFederationDelivery } from '../bundler/rspack/federation-delivery-preflight'

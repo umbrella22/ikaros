@@ -8,13 +8,11 @@ import type {
 } from '@rspack/core'
 import { z } from 'zod'
 
-import type {
-  Pages,
-  RspackExperiments,
-} from '../bundler/rspack/loader-plugin-helper'
+import type { Pages } from '../bundler/rspack/loader-plugin-helper'
 import type { CdnPluginOptions } from '../plugins/cdn-plugin'
-import { DEFAULT_BASE_PATH, DEFAULT_OUT_DIR } from '../shared/constants'
-import type { LibraryFormat, ModuleFederationOptions } from './user-config'
+import { DEFAULT_OUT_DIR } from '../shared/constants'
+import { federationConfigSchema } from '../federation/config'
+import type { LibraryFormat } from './user-config'
 
 const libraryFormatSchema = z.enum(['es', 'cjs', 'umd', 'iife'])
 
@@ -55,19 +53,6 @@ const librarySchema = z
   })
   .optional()
 
-const legacyFieldMessages: Record<string, string> = {
-  bundler: 'v3 使用 bundle.adapter 替代 bundler。',
-  quiet: "v3 使用 log.level='quiet' 替代 quiet。",
-  target: 'v3 使用 app.target 替代 target。',
-  enablePages: 'v3 使用 dev.pages 替代 enablePages。',
-  define: 'v3 使用 source.define 替代 define。',
-  rspack: 'v3 使用 bundle.rspack 替代 rspack。',
-  vite: 'v3 使用 bundle.vite 替代 vite。',
-  server: 'v3 使用 dev 替代 server。',
-  build: 'v3 使用 output 替代 build。',
-  resolve: 'v3 使用 source.alias/source.extensions 替代 resolve。',
-}
-
 const rspackNamespaceSchema = z
   .object({
     plugins: z
@@ -75,14 +60,12 @@ const rspackNamespaceSchema = z
       .optional(),
     swc: z.custom<SwcLoaderOptions>().optional(),
     loaders: z.array(z.custom<Loader>()).optional(),
-    experiments: z.custom<RspackExperiments>().optional(),
-    cdn: z.custom<CdnPluginOptions>().optional(),
-    moduleFederation: z
-      .union([
-        z.custom<ModuleFederationOptions>(),
-        z.array(z.custom<ModuleFederationOptions>()),
-      ])
+    experiments: z
+      .strictObject({
+        transformImport: z.array(z.record(z.string(), z.unknown())).optional(),
+      })
       .optional(),
+    cdn: z.custom<CdnPluginOptions>().optional(),
     css: z
       .object({
         lightningcss: z.record(z.string(), z.unknown()).optional(),
@@ -105,7 +88,7 @@ const viteNamespaceSchema = z
 
 const outputSchema = z
   .object({
-    base: z.string().optional().default(DEFAULT_BASE_PATH),
+    base: z.string().optional(),
     assetsDir: z.string().optional(),
     gzip: z.boolean().optional().default(false),
     sourceMap: z.boolean().optional().default(false),
@@ -118,15 +101,30 @@ const outputSchema = z
 
 const sourceSchema = z
   .object({
+    tsconfig: z.string().trim().min(1).optional(),
     define: z.custom<DefinePluginOptions>().optional(),
     alias: z.record(z.string(), z.string()).optional(),
     extensions: z.array(z.string()).optional(),
   })
   .optional()
 
+const electronOutputSchema = z.looseObject({
+  filename: z.string().trim().min(1).optional(),
+  externals: z
+    .array(z.union([z.string().min(1), z.instanceof(RegExp)]))
+    .optional(),
+})
+
 const devSchema = z
   .object({
     port: z.number().int().min(1024).max(65535).optional(),
+    host: z.string().trim().min(1).optional(),
+    static: z
+      .strictObject({
+        directory: z.string().trim().min(1).optional(),
+        publicPath: z.string().trim().min(1).optional(),
+      })
+      .optional(),
     proxy: z.unknown().optional(),
     https: z.union([z.boolean(), z.record(z.string(), z.unknown())]).optional(),
     pages: z.union([z.array(z.string()), z.literal(false)]).optional(),
@@ -167,18 +165,12 @@ export const configSchema = z
     dev: devSchema,
     output: outputSchema,
     library: librarySchema,
-    electron: z.unknown().optional(),
+    federation: federationConfigSchema.optional(),
+    electron: z
+      .looseObject({
+        main: electronOutputSchema.optional(),
+        preload: electronOutputSchema.optional(),
+      })
+      .optional(),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    const record = value as Record<string, unknown>
-    for (const [field, message] of Object.entries(legacyFieldMessages)) {
-      if (field in record) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [field],
-          message,
-        })
-      }
-    }
-  })

@@ -37,7 +37,7 @@ jobs:
           const tag = process.env.RELEASE_TAG
           const candidates = []
 
-          for (const root of ['packages', 'packages/contrlibs']) {
+          for (const root of ['packages', 'packages/adapters', 'packages/platforms', 'packages/plugins']) {
             for (const entry of readdirSync(root, { withFileTypes: true })) {
               if (!entry.isDirectory()) continue
 

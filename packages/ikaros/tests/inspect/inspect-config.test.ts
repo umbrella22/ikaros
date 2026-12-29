@@ -189,20 +189,26 @@ describe('inspectConfig', () => {
             base: '/from-plugin/',
           },
         }))
-        api.modifyRspackConfig((config) => ({
-          ...config,
-          fromUserPlugin: true,
-        } as never))
+        api.modifyRspackConfig(
+          (config) =>
+            ({
+              ...config,
+              fromUserPlugin: true,
+            }) as never,
+        )
       },
     }
 
     const builtinPlugin: IkarosPlugin = {
       name: 'builtin-plugin',
       setup(api: IkarosPluginAPI) {
-        api.modifyRspackConfig((config) => ({
-          ...config,
-          fromBuiltinPlugin: true,
-        } as never))
+        api.modifyRspackConfig(
+          (config) =>
+            ({
+              ...config,
+              fromBuiltinPlugin: true,
+            }) as never,
+        )
       },
     }
 
@@ -277,11 +283,12 @@ describe('inspectConfig', () => {
               plugins: config.rspack.plugins,
               loaders: config.rspack.loaders,
               experiments: config.rspack.experiments,
-              moduleFederation: config.rspack.moduleFederation,
               cdn: config.rspack.cdnOptions,
               css: config.rspack.css,
             },
           },
+          app: { target: 'pc' },
+          log: { level: 'normal' },
           capabilities: [],
           provenance: [
             {
@@ -356,13 +363,8 @@ describe('inspectConfig', () => {
       source: 'plugin.modifyNormalizedConfig',
       value: '/from-plugin/',
     })
-    expect(result.bundlerConfig).toMatchObject({
-      entry: 'index',
-      fromBuiltinPlugin: true,
-      fromUserPlugin: true,
-      matcher: '/demo/',
-      transform: '[Function transform]',
-    })
+    expect(result).not.toHaveProperty('bundlerConfig')
+    expect(result.diagnostics).not.toHaveProperty('bundlerPluginNames')
     expect(result.buildPlans).toMatchObject([
       {
         id: 'web',
@@ -374,6 +376,8 @@ describe('inspectConfig', () => {
         entry: 'index',
         fromBuiltinPlugin: true,
         fromUserPlugin: true,
+        matcher: '/demo/',
+        transform: '[Function transform]',
       },
     })
     expect(result.diagnostics.frameworkPlugins).toEqual([
@@ -385,7 +389,6 @@ describe('inspectConfig', () => {
       'builtin-plugin',
       'user-plugin',
     ])
-    expect(result.diagnostics.bundlerPluginNames).toEqual(['bundler-plugin'])
     expect(result.diagnostics.planBundlers).toEqual({
       web: 'rspack',
     })

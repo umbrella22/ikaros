@@ -19,6 +19,7 @@ import {
   startRspackDevServer,
   watchRspackBuild,
 } from './rspack-runner'
+import { preflightFederationDelivery } from './federation-delivery-preflight'
 import { logger } from '../../shared/logger'
 
 /**
@@ -75,7 +76,8 @@ export class RspackAdapter implements BundlerAdapter<
   ): Promise<string | undefined> {
     // 构建前主动清理输出目录，避免 rspack 内部 rmdir 在目录不存在时抛出 ENOENT
     const configs = Array.isArray(config) ? config : [config]
-    const outDir = configs[0]?.output?.path
+    const hasFederationDelivery = await preflightFederationDelivery(configs)
+    const outDir = hasFederationDelivery ? undefined : configs[0]?.output?.path
     if (outDir) {
       await rm(outDir, { recursive: true, force: true })
     }

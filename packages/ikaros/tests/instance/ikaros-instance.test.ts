@@ -17,7 +17,8 @@ const mocked = vi.hoisted(() => {
     rawConfig: {},
     currentConfig: {},
     normalizedConfig: {},
-    bundlerConfig: {},
+    buildPlans: [],
+    bundlerConfigs: {},
     diagnostics: {
       bundler: 'rspack',
       frameworkPlugins: [],
@@ -34,7 +35,7 @@ const mocked = vi.hoisted(() => {
         onAfterStartDevServer: [],
         onCloseDevServer: [],
       },
-      bundlerPluginNames: [],
+      planBundlerPluginNames: {},
     },
   }))
   const watchdogCloseMock = vi.fn(async () => undefined)

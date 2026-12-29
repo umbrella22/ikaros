@@ -1,7 +1,6 @@
 // shared/constants.ts — 常量
 
 import { join } from 'path'
-import { createRequire } from 'node:module'
 import { fileURLToPath, URL } from 'node:url'
 
 export const extensions = ['...', '.mjs', '.jsx', '.ts', '.tsx']
@@ -9,9 +8,7 @@ export const extensions = ['...', '.mjs', '.jsx', '.ts', '.tsx']
 /**
  * cli目录
  */
-export const CLI_PATH = fileURLToPath(new URL('../', import.meta.url))
-
-export const resolveCliPath: NodeJS.Require = createRequire(CLI_PATH)
+const CLI_PATH = fileURLToPath(new URL('../', import.meta.url))
 
 /**
  * 基于cli的绝对定位

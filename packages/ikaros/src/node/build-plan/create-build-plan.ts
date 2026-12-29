@@ -1,4 +1,5 @@
 import type { NormalizedConfig } from '../config/normalize-config'
+import { inferredRole } from '../federation/config'
 import { resolveFrameworkKind } from '../shared/common'
 import { getAdapterCapabilities } from './adapter-capabilities'
 import type { BuildPlan, BuildTargetKind } from './types'
@@ -44,6 +45,7 @@ export function createBuildPlan(params: CreateBuildPlanParams): BuildPlan {
     env,
     entries,
     source: {
+      ...(config.resolve.tsconfig && { tsconfig: config.resolve.tsconfig }),
       define: config.define,
       alias: config.resolve.alias,
       extensions: config.resolve.extensions,
@@ -52,12 +54,15 @@ export function createBuildPlan(params: CreateBuildPlanParams): BuildPlan {
     },
     dev: {
       port: config.port,
+      ...(config.server.host !== undefined ? { host: config.server.host } : {}),
+      ...(config.server.static ? { static: { ...config.server.static } } : {}),
       proxy: config.server.proxy,
       https: config.server.https,
       pages: config.enablePages,
     },
     output: {
       base: config.base,
+      ...(config.explicitBase ? { explicitBase: true } : {}),
       dir: config.build.outDirName,
       assetsDir: config.build.assetsDir,
       gzip: config.build.gzip,
@@ -67,6 +72,17 @@ export function createBuildPlan(params: CreateBuildPlanParams): BuildPlan {
       checkCycles: config.build.dependencyCycleCheck,
     },
     library: config.library ?? undefined,
+    ...(config.federation &&
+    (target === 'web' || target === 'electron-renderer')
+      ? {
+          federation: {
+            ...config.federation,
+            ...(inferredRole in config
+              ? { [inferredRole]: config[inferredRole] }
+              : {}),
+          },
+        }
+      : {}),
     electron: config.electron,
     adapterOptions: {
       rspack: {
@@ -74,7 +90,6 @@ export function createBuildPlan(params: CreateBuildPlanParams): BuildPlan {
         swc: config.rspack.swc,
         loaders: config.rspack.loaders,
         experiments: config.rspack.experiments,
-        moduleFederation: config.rspack.moduleFederation,
         cdn: config.rspack.cdnOptions,
         css: config.rspack.css,
       },

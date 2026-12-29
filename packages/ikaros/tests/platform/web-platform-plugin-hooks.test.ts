@@ -10,7 +10,7 @@ import type {
   IkarosPlugin,
   UserConfig,
 } from '../../src/node/config/user-config'
-import { WebPlatformAdapter } from '../../src/node/platform/web'
+import { WebPlatformAdapter } from '../../src/node/platform/web/web-platform'
 
 function createNormalizedConfig(
   overrides?: Partial<NormalizedConfig>,
@@ -31,8 +31,7 @@ function createNormalizedConfig(
     rspack: {
       plugins: [],
       loaders: [],
-      experiments: { import: [] },
-      moduleFederation: [],
+      experiments: { transformImport: [] },
       cdnOptions: { modules: [] },
       css: {},
     },

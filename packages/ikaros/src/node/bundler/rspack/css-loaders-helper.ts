@@ -1,17 +1,21 @@
-import { createRequire } from 'node:module'
+import { isAbsolute, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { LightningcssLoaderOptions } from '@rspack/core'
-import type { IkarosPluginAPI } from '../../core/plugin-api'
+import { moduleResolve } from 'import-meta-resolve'
 import { tagRspackItem } from './semantic-registry'
 
-const missingStyleLoader = createRequire(import.meta.url).resolve(
-  '#missing-style-loader',
+const missingStyleLoader = fileURLToPath(
+  import.meta.resolve('#style-loader/missing-style'),
 )
-
-export const STYLE_EXTENSIONS = {
-  less: ['less'],
-  sass: ['sass', 'scss'],
-  stylus: ['stylus', 'styl'],
-} as const
+const preprocessors = [
+  { name: 'less', extensions: ['less'], packages: ['less'] },
+  {
+    name: 'sass',
+    extensions: ['sass', 'scss'],
+    packages: ['sass-embedded', 'sass'],
+  },
+  { name: 'stylus', extensions: ['stylus', 'styl'], packages: ['stylus'] },
+] as const
 
 export interface CssLoaderOptions {
   lightningcss?: LightningcssLoaderOptions
@@ -21,86 +25,103 @@ export interface CssLoaderOptions {
   stylus?: Record<string, unknown>
 }
 
-export function buildCssLoaders(options?: CssLoaderOptions) {
-  const lightningcssLoader: {
-    loader: string
-    options: Record<string, unknown>
-  } = {
-    loader: 'builtin:lightningcss-loader',
-    options: { ...options?.lightningcss },
-  }
-
-  const extensions = Object.entries(STYLE_EXTENSIONS).flatMap(
-    ([preprocessor, extensions]) =>
-      extensions.map((extension) => {
-        const plugin = `@ikaros-cli/plugin-${preprocessor}`
-        return {
-          extension,
-          use: [
-            lightningcssLoader,
-            {
-              loader: missingStyleLoader,
-              options: {
-                message:
-                  `Rspack .${extension} 样式需要 ${plugin}。` +
-                  `请运行 pnpm add -D ${plugin} 后重试。`,
-              },
-            },
-          ],
-        }
-      }),
-  )
-
-  return [...extensions, { extension: 'css', use: [lightningcssLoader] }].map(
-    ({ extension, use }) =>
-      tagRspackItem(`style:${extension}`, {
-        test: new RegExp(`\\.${extension}$`),
-        use,
-        type: 'css/auto',
-      }),
-  )
+interface StyleLoader {
+  loader: string
+  options: Record<string, unknown>
 }
 
-export function installRspackStylePreprocessor(
-  api: IkarosPluginAPI,
-  registration: {
-    preprocessor: keyof typeof STYLE_EXTENSIONS
-    loader: string
-    options: (
-      extension: string,
-      options: Record<string, unknown>,
-    ) => Record<string, unknown>
-  },
-): void {
-  const { preprocessor, loader, options } = registration
-
-  api.modifyRspackRules((rules, { plan }) => {
-    if (!plan) return
-
-    const css = plan.adapterOptions.rspack?.css
-    for (const extension of STYLE_EXTENSIONS[preprocessor]) {
-      const id = `style:${extension}`
-      const rule = rules.get(id)
-      if (!rule?.use || !Array.isArray(rule.use)) continue
-
-      const use = rule.use
-      const fallback = use.findIndex(
-        (item) =>
-          item &&
-          typeof item === 'object' &&
-          item.loader === missingStyleLoader,
+// Resolve from the application without importing a compiler during inspect.
+// sass-loader uses import(), and Dart Sass's require entry lacks named exports.
+function resolveCompiler(
+  parent: URL,
+  candidates: readonly string[],
+  configPath?: string,
+) {
+  for (const candidate of candidates) {
+    const specifier = isAbsolute(candidate)
+      ? pathToFileURL(candidate).href
+      : candidate
+    try {
+      return fileURLToPath(moduleResolve(specifier, parent))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ERR_MODULE_NOT_FOUND')
+        continue
+      if (!configPath) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `无法解析 ${configPath} "${candidate}"。原始错误: ${message}`,
+        { cause: error },
       )
-      if (fallback < 0) continue
-
-      const nextUse = [...use]
-      nextUse[fallback] = {
-        loader,
-        options: options(extension, {
-          sourceMap: css?.sourceMap ?? plan.command === 'server',
-          ...css?.[preprocessor],
-        }),
-      }
-      rules.set(id, { ...rule, use: nextUse })
     }
+  }
+}
+
+function sassOptionsFor(extension: string, options: unknown) {
+  // Vue SFCs keep the .vue resource path, so the loader can't infer the syntax.
+  const syntax = extension === 'sass' ? 'indented' : 'scss'
+  if (typeof options === 'function') {
+    return (context: unknown) => ({ syntax, ...options(context) })
+  }
+  return { syntax, ...(options && typeof options === 'object' ? options : {}) }
+}
+
+export function buildCssLoaders(
+  context: string,
+  isDev: boolean,
+  css: CssLoaderOptions = {},
+) {
+  const parent = pathToFileURL(join(context, 'package.json'))
+  const lightning: StyleLoader = {
+    loader: 'builtin:lightningcss-loader',
+    options: { ...css.lightningcss },
+  }
+
+  function styleRule(extension: string, loader?: StyleLoader) {
+    return tagRspackItem(`style:${extension}`, {
+      test: new RegExp(`\\.${extension}$`),
+      use: loader ? [lightning, loader] : [lightning],
+      type: 'css/auto',
+    })
+  }
+
+  const rules = preprocessors.flatMap(({ name, extensions, packages }) => {
+    const options = css[name]
+    const explicit = options?.implementation
+    const configPath = `bundle.rspack.css.${name}.implementation`
+    const implementation =
+      typeof explicit === 'string'
+        ? resolveCompiler(parent, [explicit], configPath)
+        : (explicit ?? resolveCompiler(parent, packages))
+
+    if (implementation == null) {
+      return extensions.map((extension) => {
+        const message =
+          typeof explicit === 'string'
+            ? `Rspack .${extension} 无法解析 ${explicit}，请检查 ${configPath} 和应用依赖。`
+            : `Rspack .${extension} 需要 ${packages.join(' 或 ')}。请在应用目录运行 pnpm add -D ${packages[0]} 后重试。`
+        return styleRule(extension, {
+          loader: missingStyleLoader,
+          options: { message },
+        })
+      })
+    }
+
+    const loader = fileURLToPath(import.meta.resolve(`#style-loader/${name}`))
+    return extensions.map((extension) => {
+      const loaderOptions: StyleLoader['options'] = {
+        sourceMap: css.sourceMap ?? isDev,
+        ...options,
+        implementation,
+      }
+      if (name === 'sass') {
+        loaderOptions.sassOptions = sassOptionsFor(
+          extension,
+          options?.sassOptions,
+        )
+      }
+      return styleRule(extension, { loader, options: loaderOptions })
+    })
   })
+
+  return [...rules, styleRule('css')]
 }

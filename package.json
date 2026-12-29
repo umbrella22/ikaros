@@ -7,11 +7,16 @@
   },
   "scripts": {
     "preinstall": "npx only-allow pnpm",
-    "postinstall": "pnpm --filter \"./packages/**\" run build",
-    "build": "pnpm -r run build",
+    "postinstall": "tsdown",
+    "build": "tsdown",
     "test": "pnpm -r run test",
     "upgrade": "pnpm up -r && pnpm up -r -w",
-    "lint:fix": "eslint \"packages/**/*.{js,jsx,ts,tsx,vue}\" --fix && prettier --write \"packages/**/*.{js,jsx,ts,tsx,vue}\""
+    "lint:fix": "eslint \"packages/**/*.{js,jsx,ts,tsx,vue}\" --fix && prettier --write \"packages/**/*.{js,jsx,ts,tsx,vue}\"",
+    "test:contracts:consumer": "node --test scripts/contracts-consumer.test.mjs",
+    "test:framework:browser": "node --test scripts/framework-browser.test.mjs",
+    "test:diagnostics": "pnpm --package=@rstest/core@1.0.0 dlx rstest run --globals --include scripts/diagnostics.test.mjs",
+    "test:federation:browser": "node --test scripts/federation-browser.test.mjs",
+    "test:styles:consumer": "node --test scripts/style-consumer.test.mjs"
   },
   "license": "MIT",
   "devDependencies": {
@@ -19,8 +24,17 @@
     "@ikaros-cli/prettier-config": "workspace:*",
     "@types/node": "^24.19.2",
     "eslint": "^10.14.0",
+    "playwright-core": "1.62.1",
     "prettier": "^3.9.10",
     "tsdown": "^0.23.5",
     "typescript": "^7.0.2"
+  },
+  "tsdown": {
+    "workspace": [
+      "packages/*",
+      "packages/adapters/*",
+      "packages/platforms/*",
+      "packages/plugins/*"
+    ]
   }
 }

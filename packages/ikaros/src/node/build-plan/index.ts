@@ -25,6 +25,7 @@ export type {
   BuildPlanDev,
   BuildPlanDiagnostic,
   BuildPlanEntry,
+  BuildPlanFederation,
   BuildPlanOutput,
   BuildPlanSource,
   BuildPlanTrace,

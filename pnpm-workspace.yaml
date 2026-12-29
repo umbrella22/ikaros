@@ -1,6 +1,8 @@
 packages:
   - 'packages/*'
-  - 'packages/contrlibs/*'
+  - 'packages/adapters/*'
+  - 'packages/platforms/*'
+  - 'packages/plugins/*'
   - 'examples/*'
 allowBuilds:
   '@parcel/watcher': true

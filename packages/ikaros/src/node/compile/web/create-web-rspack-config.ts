@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 
 import type { Configuration } from '@rspack/core'
+import { castArray } from 'es-toolkit/compat'
 
 import {
   CreateLoader,
@@ -20,6 +21,10 @@ export function createWebRspackConfig(plan: BuildPlan): Configuration {
   const { mode, context } = plan
   const env = plan.command === 'server' ? 'development' : 'production'
   const rspackConfig = plan.adapterOptions.rspack
+  const renderer =
+    plan.bundler === 'rspack' && plan.target === 'electron-renderer'
+      ? plan.electron?.renderer
+      : undefined
 
   const loaderHelper = new CreateLoader({
     env,
@@ -39,7 +44,10 @@ export function createWebRspackConfig(plan: BuildPlan): Configuration {
         ...rspackConfig?.css?.lightningcss,
       },
     },
-    extraLoaders: rspackConfig?.loaders,
+    extraLoaders: [
+      ...(rspackConfig?.loaders ?? []),
+      ...castArray(renderer?.loaders ?? []),
+    ],
   })
 
   return {
@@ -52,7 +60,7 @@ export function createWebRspackConfig(plan: BuildPlan): Configuration {
     stats: 'none',
     watchOptions: createRspackWatchOptions(),
     module: { rules },
-    plugins: [],
+    plugins: [...castArray(renderer?.plugins ?? [])],
     devServer: createRspackDevServerConfig(plan, resolveContext),
   } satisfies Configuration
 }

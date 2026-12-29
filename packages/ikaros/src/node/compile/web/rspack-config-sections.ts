@@ -1,7 +1,11 @@
 import type { Configuration } from '@rspack/core'
 import { escapeRegExp, isString } from 'es-toolkit'
-import { join, posix } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 
+import {
+  federationPublicPath,
+  isFederationEnabled,
+} from '../../federation/build-plan'
 import type { BuildPlan } from '../../build-plan'
 import {
   ASSET_PATHS,
@@ -49,12 +53,19 @@ export function createRspackTarget(plan: BuildPlan): Configuration['target'] {
     : ['web', 'es2015', `browserslist:${plan.source.browserslist}`]
 }
 
+export function rspackTsConfig(plan: BuildPlan) {
+  return plan.source.tsconfig
+    ? { tsConfig: resolve(plan.context, plan.source.tsconfig) }
+    : {}
+}
+
 export function createRspackResolveConfig(
   plan: BuildPlan,
   resolveContext: (...paths: string[]) => string,
 ): Configuration['resolve'] {
   return {
     alias: plan.source.alias,
+    ...rspackTsConfig(plan),
     extensions: plan.source.extensions || extensions,
     modules: [
       'node_modules',
@@ -70,12 +81,21 @@ export function createRspackOutputConfig(
 ): Configuration['output'] {
   const isDev = plan.command === 'server'
   const assetsDir = plan.output.assetsDir
+  const federationName = isFederationEnabled(plan)
+    ? plan.federation?.name
+    : undefined
+  const defaultPublicPath =
+    plan.target === 'electron-renderer' && !isDev ? './' : plan.output.base
 
   return {
     clean: !isDev,
     path: getOutDirPath(plan, resolveContext),
-    publicPath:
-      plan.target === 'electron-renderer' && !isDev ? './' : plan.output.base,
+    publicPath: federationPublicPath(plan, defaultPublicPath),
+    ...(federationName ? { uniqueName: federationName } : {}),
+    // A context-isolated renderer has browser globals even with an Electron target.
+    ...(plan.target === 'electron-renderer'
+      ? { globalObject: 'globalThis' }
+      : {}),
     filename: isDev ? '[name].js' : formatAssetsPath(assetsDir, ASSET_PATHS.js),
     chunkFilename: isDev
       ? '[name].chunk.js'
@@ -86,7 +106,7 @@ export function createRspackOutputConfig(
     cssChunkFilename: isDev
       ? '[name].chunk.css'
       : formatAssetsPath(assetsDir, ASSET_PATHS.cssChunk),
-    chunkLoadingGlobal: `${plan.contextPkg?.name || 'ikaros'}_chunk`,
+    chunkLoadingGlobal: `${federationName ?? (plan.contextPkg?.name || 'ikaros')}_chunk`,
     pathinfo: false,
   }
 }
@@ -96,11 +116,12 @@ export function createRspackDevServerConfig(
   resolveContext: (...paths: string[]) => string,
 ): Configuration['devServer'] {
   const { base } = plan.output
-  const { port, https, proxy } = plan.dev
+  const { port, host, https, proxy, static: assets } = plan.dev
 
   return {
     hot: true,
     port,
+    ...(host !== undefined ? { host } : {}),
     server: (() => {
       if (!https) {
         return 'http'
@@ -137,8 +158,10 @@ export function createRspackDevServerConfig(
       'Access-Control-Allow-Origin': '*',
     },
     static: {
-      directory: resolveContext(DEFAULT_PUBLIC_DIR),
-      publicPath: base,
+      directory: assets?.directory
+        ? resolve(plan.context, assets.directory)
+        : resolveContext(DEFAULT_PUBLIC_DIR),
+      publicPath: assets?.publicPath ?? base,
     },
     client: {
       logging: 'none',

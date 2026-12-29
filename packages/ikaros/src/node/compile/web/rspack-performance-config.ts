@@ -14,6 +14,16 @@ function createRspackOptimization(
     }
   }
 
+  // Each main/preload compiler emits a fixed entry filename. A separate
+  // initial vendor chunk would try to write to that same file.
+  if (plan.target === 'electron-main' || plan.target === 'electron-preload') {
+    return {
+      minimize: true,
+      minimizer: [new rspack.SwcJsMinimizerRspackPlugin()],
+      splitChunks: false,
+    }
+  }
+
   return {
     minimize: true,
     minimizer: [

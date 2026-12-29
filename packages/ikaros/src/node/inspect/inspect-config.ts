@@ -2,12 +2,12 @@ import { isAbsolute, resolve } from 'node:path'
 
 import fse from 'fs-extra'
 
+import type { BuildPlan } from '../build-plan'
+import { resolveBuildSession } from '../compile/resolve-build-session'
 import {
-  applyAdapterCapabilities,
-  assertBuildPlansFromPlatform,
-  createBuildPlanExecutor,
-  type BuildPlan,
-} from '../build-plan'
+  createFieldExplanation,
+  type InspectExplanation,
+} from './explain-field'
 import type { BundlerAdapter } from '../bundler/types'
 import {
   Command,
@@ -16,17 +16,16 @@ import {
   type CompileContext,
   type CompileOptions,
 } from '../compile/compile-context'
-import { createBuiltinPlugins } from '../core/builtin-plugins'
-import { createPluginManager } from '../core/plugin-manager'
+import { collectAdapterConfigFiles } from '../federation/build-plan'
 import type { PluginTraceEntry } from '../core/plugin-manager'
 import type { IkarosPluginHooks } from '../core/plugin-api'
 import { resolveConfigPath } from '../config/config-loader'
+import type { UserConfig } from '../config/user-config'
 import {
   explainNormalizedConfig,
   type NormalizeConfigDiagnostics,
+  type NormalizedConfig,
 } from '../config/normalize-config'
-import { createPlatformAdapter } from '../platform/platform-factory'
-import { resolveWebPreConfig } from '../compile/web/resolve-web-preconfig'
 import {
   resolveWatchdogWatchPlan,
   type WatchdogWatchPlan,
@@ -47,6 +46,7 @@ export type InspectResolutionDiagnostics = NormalizeConfigDiagnostics
 
 export interface InspectConfigParams {
   options: CompileOptions
+  explain?: string
   command?: Command
   configFile?: string
   context?: string
@@ -54,7 +54,20 @@ export interface InspectConfigParams {
   outputFile?: string
 }
 
+export type SerializedBuildPlan = Pick<BuildPlan, 'id' | 'target' | 'bundler'> &
+  Record<string, SerializedInspectValue>
+
+function serializeById(
+  values: Record<string, unknown>,
+): Record<string, SerializedInspectValue> {
+  return Object.fromEntries(
+    Object.entries(values).map(([id, value]) => [id, serializeConfig(value)]),
+  )
+}
+
 export interface InspectConfigResult {
+  schemaVersion: 1
+  explanation?: InspectExplanation
   command: Command
   context: string
   platform: CompileOptions['platform']
@@ -65,19 +78,17 @@ export interface InspectConfigResult {
   rawConfig: SerializedInspectValue
   currentConfig: SerializedInspectValue
   normalizedConfig: SerializedInspectValue
-  buildPlans: SerializedInspectValue
-  bundlerConfigs: SerializedInspectValue
-  bundlerConfig: SerializedInspectValue
+  buildPlans: SerializedBuildPlan[]
+  bundlerConfigs: Record<string, SerializedInspectValue>
   diagnostics: {
     bundler: BundlerAdapter['name'] | 'mixed'
     frameworkPlugins: string[]
     hooks: InspectHookDiagnostics
-    bundlerPluginNames: string[]
     planBundlers: Record<string, BundlerAdapter['name']>
     planBundlerPluginNames: Record<string, string[]>
-    planCapabilities: SerializedInspectValue
-    planProvenance: SerializedInspectValue
-    planDiagnostics: SerializedInspectValue
+    planCapabilities: Record<string, SerializedInspectValue>
+    planProvenance: Record<string, SerializedInspectValue>
+    planDiagnostics: Record<string, SerializedInspectValue>
     pluginTraces: PluginTraceEntry[]
     resolution: InspectResolutionDiagnostics
     env: InspectEnvDiagnostics
@@ -161,17 +172,6 @@ function getPrimaryBundlerName(
   return 'mixed'
 }
 
-function collectAdapterConfigFiles(plans: BuildPlan[]): string[] {
-  return [
-    ...new Set(
-      plans.flatMap((plan) => {
-        const configFile = plan.adapterOptions.vite?.configFile
-        return plan.bundler === 'vite' && configFile ? [configFile] : []
-      }),
-    ),
-  ]
-}
-
 function resolveInspectOutputFile(params: {
   context: string
   outputFile?: string
@@ -185,58 +185,70 @@ function resolveInspectOutputFile(params: {
   return isAbsolute(outputFile) ? outputFile : resolve(context, outputFile)
 }
 
+function resolutionInput(config?: UserConfig): UserConfig {
+  return {
+    app: { target: config?.app?.target },
+    output: { base: config?.output?.base },
+    dev: { port: config?.dev?.port },
+  }
+}
+
 export async function inspectConfig(
   params: InspectConfigParams,
 ): Promise<InspectConfigResult> {
   const command = params.command ?? Command.BUILD
+  const field =
+    params.explain === undefined
+      ? undefined
+      : createFieldExplanation(params.explain)
   let compileContext: CompileContext | undefined
+  let sourceUserConfig: UserConfig | undefined
 
   try {
-    compileContext = await createCompileContext({
-      command,
-      options: params.options,
-      configFile: params.configFile,
-      context: params.context,
-    })
+    compileContext = await createCompileContext(
+      {
+        command,
+        options: params.options,
+        configFile: params.configFile,
+        context: params.context,
+      },
+      (input) => {
+        field?.onConfigInput(input)
+        sourceUserConfig = resolutionInput(input as UserConfig)
+      },
+    )
 
     const rawConfig = serializeConfig(compileContext.userConfig)
-    const pluginManager = createPluginManager({
+    const beforeConfigHooks = resolutionInput(compileContext.userConfig)
+    let currentConfig: SerializedInspectValue = serializeConfig(undefined)
+    let normalizedConfig: SerializedInspectValue = serializeConfig(undefined)
+    let currentInput: UserConfig | undefined
+    let baseNormalizedConfig: NormalizedConfig | undefined
+    let resolution!: InspectResolutionDiagnostics
+    const { pluginManager, plans, executor } = await resolveBuildSession(
       compileContext,
-      builtinPlugins: createBuiltinPlugins(compileContext),
-      plugins: compileContext.userConfig?.plugins ?? [],
-    })
-    await pluginManager.init()
-
-    const currentUserConfig = await pluginManager.applyIkarosConfig(
-      compileContext.userConfig,
-    )
-    const currentConfig = serializeConfig(currentUserConfig)
-
-    const platform = createPlatformAdapter(compileContext.options.platform, {
-      context: compileContext.context,
-    })
-    const resolvedCompileContext = {
-      ...compileContext,
-      userConfig: currentUserConfig,
-    }
-    const baseNormalizedConfig = await resolveWebPreConfig({
-      command,
-      context: compileContext.context,
-      resolveContext: compileContext.resolveContext,
-      getUserConfig: async () => currentUserConfig,
-      isElectron: platform.name === 'desktopClient',
-    })
-    const normalizedConfig =
-      await pluginManager.applyNormalizedConfig(baseNormalizedConfig)
-
-    const basePlans = await platform.createPlans({
-      command,
-      compileContext: resolvedCompileContext,
-      config: normalizedConfig,
-    })
-    assertBuildPlansFromPlatform(basePlans)
-    const plans = applyAdapterCapabilities(
-      await pluginManager.applyBuildPlans(basePlans),
+      {
+        currentConfig: (config) => {
+          currentConfig = serializeConfig(config)
+          currentInput = resolutionInput(config)
+        },
+        beforeNormalizationHooks: (config) => {
+          baseNormalizedConfig = { ...config }
+        },
+        normalized: (config) => {
+          normalizedConfig = serializeConfig(config)
+          resolution = explainNormalizedConfig({
+            command,
+            userConfig: currentInput,
+            sourceUserConfig: sourceUserConfig ?? beforeConfigHooks,
+            beforeConfigHooks,
+            normalizedConfig: config,
+            baseNormalizedConfig,
+          })
+        },
+        platformPlans: field?.platformPlans,
+        observeHook: field?.observeHook,
+      },
     )
     const watchDiagnostics = await resolveWatchdogWatchPlan({
       context: compileContext.context,
@@ -244,19 +256,17 @@ export async function inspectConfig(
       mode: compileContext.options.mode,
       additionalConfigFiles: collectAdapterConfigFiles(plans),
     })
-    const executor = createBuildPlanExecutor({
-      compileContext: resolvedCompileContext,
-      pluginManager,
-    })
-
-    const planBundlerConfigs: Record<string, unknown> = {}
+    const planBundlerConfigs: Record<string, unknown> = Object.create(null)
     for (const plan of plans) {
+      if (
+        plan.capabilities.some(
+          ({ id, status }) => id === 'federation' && status === 'unsupported',
+        )
+      )
+        continue
       planBundlerConfigs[plan.id] = await executor.createConfig(plan)
     }
 
-    const firstBundlerConfig = plans[0]
-      ? planBundlerConfigs[plans[0].id]
-      : undefined
     const planBundlerPluginNames = Object.fromEntries(
       Object.entries(planBundlerConfigs).map(([id, config]) => [
         id,
@@ -264,7 +274,21 @@ export async function inspectConfig(
       ]),
     )
 
+    const envInfo = createEnvDiagnostics(compileContext)
     const result: InspectConfigResult = {
+      schemaVersion: 1,
+      ...(field
+        ? {
+            explanation: field.finish(
+              plans,
+              planBundlerConfigs,
+              planBundlerPluginNames,
+              normalizedConfig,
+              envInfo.keySources,
+              resolution,
+            ),
+          }
+        : {}),
       command,
       context: compileContext.context,
       platform: compileContext.options.platform,
@@ -277,37 +301,29 @@ export async function inspectConfig(
       preWarnings: serializeConfig(compileContext.preWarnings),
       rawConfig,
       currentConfig,
-      normalizedConfig: serializeConfig(normalizedConfig),
-      buildPlans: serializeConfig(plans),
-      bundlerConfigs: serializeConfig(planBundlerConfigs),
-      bundlerConfig: serializeConfig(firstBundlerConfig),
+      normalizedConfig,
+      buildPlans: serializeConfig(plans) as SerializedBuildPlan[],
+      bundlerConfigs: serializeById(planBundlerConfigs),
       diagnostics: {
         bundler: getPrimaryBundlerName(plans),
         frameworkPlugins: pluginManager.getPluginNames(),
         hooks: pluginManager.getHookTapNames(),
-        bundlerPluginNames: collectBundlerPluginNames(firstBundlerConfig),
         planBundlers: Object.fromEntries(
           plans.map((plan) => [plan.id, plan.bundler]),
         ),
         planBundlerPluginNames,
-        planCapabilities: serializeConfig(
+        planCapabilities: serializeById(
           Object.fromEntries(plans.map((plan) => [plan.id, plan.capabilities])),
         ),
-        planProvenance: serializeConfig(
+        planProvenance: serializeById(
           Object.fromEntries(plans.map((plan) => [plan.id, plan.provenance])),
         ),
-        planDiagnostics: serializeConfig(
+        planDiagnostics: serializeById(
           Object.fromEntries(plans.map((plan) => [plan.id, plan.diagnostics])),
         ),
         pluginTraces: pluginManager.getPluginTraces(),
-        resolution: explainNormalizedConfig({
-          command,
-          userConfig: currentUserConfig,
-          sourceUserConfig: compileContext.userConfig,
-          normalizedConfig,
-          baseNormalizedConfig,
-        }),
-        env: createEnvDiagnostics(compileContext),
+        resolution,
+        env: envInfo,
         watch: watchDiagnostics,
       },
     }

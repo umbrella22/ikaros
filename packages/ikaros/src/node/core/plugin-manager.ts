@@ -24,17 +24,26 @@ import {
   type ModifyNormalizedConfigContext,
   type ViteConfigLike,
 } from './plugin-api'
-import { createAsyncHook, createAsyncWaterfallHook } from './hooks'
+import {
+  createAsyncHook,
+  createAsyncWaterfallHook,
+  type ObserveWaterfall,
+} from './hooks'
 import type {
   RspackPluginRegistry,
   RspackRuleRegistry,
 } from '../bundler/rspack/semantic-registry'
 import { applyRspackSemanticHooks } from '../bundler/rspack/apply-rspack-semantics'
+import { isFederationDeliveryPlugin } from '../federation/bundle-remotes'
 import { BROWSERSLIST } from '../shared/constants'
 import { logger } from '../shared/logger'
 
 export interface CreatePluginManagerOptions {
   compileContext: CompileContext
+  observeHook?: (
+    hook: keyof IkarosPluginHooks,
+    planId?: string,
+  ) => ObserveWaterfall
   builtinPlugins?: IkarosPlugin[]
   plugins?: IkarosPlugin[]
 }
@@ -68,13 +77,13 @@ export class PluginSetMutationError extends Error {
 }
 
 type BuildPlanBrowserSettings = {
-  target: NonNullable<BuildPlan['app']>['target'] | undefined
+  target: BuildPlan['app']['target']
   browserslist: string
 }
 
 function getPlanBrowserSettings(plan: BuildPlan): BuildPlanBrowserSettings {
   return {
-    target: plan.app?.target,
+    target: plan.app.target,
     browserslist: plan.source.browserslist,
   }
 }
@@ -83,10 +92,9 @@ function updatePlanBrowserPreset(
   plan: BuildPlan,
   previous?: BuildPlanBrowserSettings,
 ): BuildPlan {
-  const target = plan.app?.target
+  const target = plan.app.target
   if (
-    !previous?.target ||
-    !target ||
+    !previous ||
     previous.target === target ||
     previous.browserslist !== plan.source.browserslist ||
     previous.browserslist !== BROWSERSLIST[previous.target].join(',')
@@ -102,6 +110,7 @@ function updatePlanBrowserPreset(
 
 export class PluginManager {
   private readonly compileContext: CompileContext
+  private readonly observeHook: CreatePluginManagerOptions['observeHook']
   private readonly pluginRecords: PluginRecord[] = []
   private readonly configuredUserPlugins: IkarosPlugin[]
   private readonly userPluginsWereConfigured: boolean
@@ -155,6 +164,7 @@ export class PluginManager {
 
   constructor(options: CreatePluginManagerOptions) {
     this.compileContext = options.compileContext
+    this.observeHook = options.observeHook
     this.userConfig = options.compileContext.userConfig
     this.configuredUserPlugins = [...(options.plugins ?? [])]
     this.userPluginsWereConfigured = options.plugins !== undefined
@@ -196,9 +206,13 @@ export class PluginManager {
   async applyIkarosConfig(
     config: UserConfig | undefined,
   ): Promise<ResolvedUserConfig | undefined> {
-    const nextConfig = await this.hooks.modifyIkarosConfig.call(config, {
-      compileContext: this.compileContext,
-    })
+    const nextConfig = await this.hooks.modifyIkarosConfig.call(
+      config,
+      {
+        compileContext: this.compileContext,
+      },
+      this.observeHook?.('modifyIkarosConfig'),
+    )
 
     if (!nextConfig) {
       this.userConfig = nextConfig
@@ -235,6 +249,7 @@ export class PluginManager {
         compileContext: this.compileContext,
         userConfig: this.userConfig,
       },
+      this.observeHook?.('modifyNormalizedConfig'),
     )
 
     return this.normalizedConfig
@@ -268,6 +283,7 @@ export class PluginManager {
       const nextConfig = (await this.hooks.modifyViteConfig.call(
         bundlerConfig as ViteConfigLike,
         hookContext as ModifyBundlerConfigContext<ViteConfigLike>,
+        this.observeHook?.('modifyViteConfig', plan?.id),
       )) as TConfig
       return nextConfig
     }
@@ -277,14 +293,24 @@ export class PluginManager {
       this,
       plan,
     )
-    const nextConfig = (await this.hooks.modifyRspackConfig.call(
+    const nextConfig = await this.hooks.modifyRspackConfig.call(
       semanticConfig,
       {
         ...hookContext,
         bundlerConfig: semanticConfig,
       } as ModifyBundlerConfigContext<Configuration>,
-    )) as TConfig
-    return nextConfig
+      this.observeHook?.('modifyRspackConfig', plan?.id),
+    )
+    if (
+      plan?.command === 'build' &&
+      plan.federation?.bundleRemotes?.length &&
+      !nextConfig.plugins?.some(isFederationDeliveryPlugin)
+    ) {
+      throw new Error(
+        'federation.bundleRemotes requires the federation-delivery plugin. Refusing to clean unverified output paths.',
+      )
+    }
+    return nextConfig as TConfig
   }
 
   async applyBuildPlans(plans: BuildPlan[]): Promise<BuildPlan[]> {
@@ -295,7 +321,11 @@ export class PluginManager {
     const originalBrowserSettings = new Map(
       plans.map((plan) => [plan.id, getPlanBrowserSettings(plan)]),
     )
-    const nextPlans = await this.hooks.modifyBuildPlans.call(plans, context)
+    const nextPlans = await this.hooks.modifyBuildPlans.call(
+      plans,
+      context,
+      this.observeHook?.('modifyBuildPlans'),
+    )
     assertBuildPlansShape(nextPlans, 'plugin.modifyBuildPlans')
     const result: BuildPlan[] = []
 
@@ -305,10 +335,14 @@ export class PluginManager {
         originalBrowserSettings.get(groupPlan.id),
       )
       const previousBrowserSettings = getPlanBrowserSettings(plan)
-      const nextPlan = await this.hooks.modifyBuildPlan.call(plan, {
-        ...this.createLifecycleContext(),
+      const nextPlan = await this.hooks.modifyBuildPlan.call(
         plan,
-      })
+        {
+          ...this.createLifecycleContext(),
+          plan,
+        },
+        this.observeHook?.('modifyBuildPlan', plan.id),
+      )
       assertBuildPlanShape(nextPlan, 'plugin.modifyBuildPlan')
       result.push(updatePlanBrowserPreset(nextPlan, previousBrowserSettings))
     }

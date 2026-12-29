@@ -42,8 +42,7 @@ function createNormalizedConfig(
     rspack: {
       plugins: [],
       loaders: [],
-      experiments: { import: [] },
-      moduleFederation: [],
+      experiments: { transformImport: [] },
       cdnOptions: { modules: [] },
       css: {},
     },

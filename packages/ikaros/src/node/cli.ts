@@ -3,14 +3,12 @@ import { program } from 'commander'
 import { version } from '../../package.json'
 import * as compile from './compile/index'
 import * as inspect from './inspect'
-import * as migrate from './migrate'
 import { logger } from './shared/logger'
 
 async function runCli(): Promise<void> {
   program.version(version, '-v, --version')
   compile.commander(program)
   inspect.commander(program)
-  migrate.commander(program)
   await program.parseAsync()
 }
 

@@ -13,7 +13,7 @@ function serializeEntries(
   stack: WeakMap<object, string>,
   path: string,
 ): Record<string, SerializedInspectValue> {
-  const result: Record<string, SerializedInspectValue> = {}
+  const result: Record<string, SerializedInspectValue> = Object.create(null)
 
   for (const [key, value] of entries) {
     result[key] = serializeConfig(value, stack, `${path}.${key}`)
@@ -71,12 +71,6 @@ export function serializeConfig(
     }
   }
 
-  if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      serializeConfig(item, stack, `${path}[${index}]`),
-    )
-  }
-
   if (typeof value !== 'object') {
     return String(value)
   }
@@ -87,6 +81,14 @@ export function serializeConfig(
   }
 
   stack.set(value, path)
+
+  if (Array.isArray(value)) {
+    const serialized = value.map((item, index) =>
+      serializeConfig(item, stack, `${path}[${index}]`),
+    )
+    stack.delete(value)
+    return serialized
+  }
 
   if (value instanceof Map) {
     const serialized: SerializedInspectValue = {

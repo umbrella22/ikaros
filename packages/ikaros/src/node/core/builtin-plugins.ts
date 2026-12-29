@@ -5,15 +5,17 @@ import {
   CreatePlugins,
 } from '../bundler/rspack/loader-plugin-helper'
 import { CreatePluginHelper } from '../bundler/rspack/plugin-factory'
-import { STYLE_EXTENSIONS } from '../bundler/rspack/css-loaders-helper'
 import { createBuildPlan, type BuildPlan } from '../build-plan'
 import type { CompileContext } from '../compile/compile-context'
 import { createRspackPerformanceConfig } from '../compile/web/rspack-performance-config'
+import { isFederationEnabled } from '../federation/build-plan'
+import { createFederationDeliveryPlugin } from '../federation/bundle-remotes'
 import type { IkarosLifecycleContext } from './plugin-api'
 import type { IkarosPlugin } from '../config/user-config'
 import { createCdnExternals } from '../plugins/cdn-plugin'
 import { PreWarningsPlugin } from '../plugins/pre-warnings-plugin'
 import StatsPlugin from '../plugins/stats-plugin'
+import { createProjectRequire } from '../shared/optional-dependency'
 
 function toPluginList(plugin: Plugin | Plugin[] | undefined): Plugin[] {
   if (!plugin) {
@@ -96,12 +98,7 @@ function getPlan({
   compileContext,
   config,
 }: IkarosLifecycleContext): BuildPlan {
-  if (plan) {
-    // Plans from older platform adapters predate the log field.
-    return plan.log
-      ? plan
-      : { ...plan, log: { level: config.quiet ? 'quiet' : 'normal' } }
-  }
+  if (plan) return plan
   // The testing API also accepts raw bundler configs without a platform plan.
   const target = config.isElectron ? 'electron-renderer' : 'web'
   return createBuildPlan({
@@ -160,7 +157,7 @@ function createRspackCoreFrameworkPlugin(
 
         pluginHelper.addPlugin(
           'pre-warnings',
-          new PreWarningsPlugin(warnings, plan.log?.level === 'quiet'),
+          new PreWarningsPlugin(warnings, plan.log.level === 'quiet'),
         )
 
         for (const item of pluginHelper.endWithIds()) {
@@ -275,6 +272,24 @@ function createRspackEcosystemFrameworkPlugin(): IkarosPlugin {
           'module-federation',
           helper.createModuleFederationPlugin(),
         )
+        const remotes = plan.federation?.bundleRemotes
+        if (
+          plan.command === 'build' &&
+          isFederationEnabled(plan) &&
+          remotes?.length
+        ) {
+          plugins.append(
+            'federation-delivery',
+            createFederationDeliveryPlugin(
+              {
+                context: plan.context,
+                contextRequire: createProjectRequire(plan.context),
+              },
+              remotes,
+              plan.federation,
+            ),
+          )
+        }
         plugins.append('dependency-cycle', helper.createDependencyCyclePlugin())
         plugins.append(
           'user:rspack-plugins',
@@ -283,35 +298,6 @@ function createRspackEcosystemFrameworkPlugin(): IkarosPlugin {
       })
     },
   }
-}
-
-function loadInstalledStylePlugins(ctx: CompileContext): IkarosPlugin[] {
-  const pkg = ctx.contextPkg
-  if (!pkg) return []
-
-  const dependencies = {
-    ...pkg.dependencies,
-    ...pkg.devDependencies,
-    ...pkg.optionalDependencies,
-  }
-  const plugins: IkarosPlugin[] = []
-  for (const language of Object.keys(STYLE_EXTENSIONS)) {
-    const name = `@ikaros-cli/plugin-${language}`
-    if (
-      !Object.hasOwn(dependencies, name) ||
-      ctx.userConfig?.plugins?.some((plugin) => plugin.name === name)
-    ) {
-      continue
-    }
-    const entry = ctx.resolveContextModule(name)
-    if (entry) {
-      const { default: createPlugin } = ctx.loadContextModule<{
-        default: () => IkarosPlugin
-      }>(entry)
-      plugins.push(createPlugin())
-    }
-  }
-  return plugins
 }
 
 export function createBuiltinPlugins(
@@ -324,6 +310,5 @@ export function createBuiltinPlugins(
     createRspackOutputFrameworkPlugin(),
     createRspackCdnFrameworkPlugin(),
     createRspackEcosystemFrameworkPlugin(),
-    ...loadInstalledStylePlugins(compileContext),
   ]
 }

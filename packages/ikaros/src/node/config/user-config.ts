@@ -3,7 +3,6 @@
 import type {
   Plugin,
   Loader,
-  ModuleFederationPluginOptions,
   DefinePluginOptions,
   SwcLoaderOptions,
 } from '@rspack/core'
@@ -15,6 +14,7 @@ import type {
 } from '../bundler/rspack/loader-plugin-helper'
 import type { CssLoaderOptions } from '../bundler/rspack/css-loaders-helper'
 import type { ImportMeta } from '../../types/env'
+import type { FederationConfig } from '../federation/types'
 import type { CdnPluginOptions } from '../plugins/cdn-plugin'
 
 export type Bundler = 'rspack' | 'vite'
@@ -97,18 +97,25 @@ export interface ElectronConfig {
   main?: {
     entry?: string
     output?: string
+    /** Relative entry filename. [name] expands to main. */
+    filename?: string
+    /** Additional dependencies to load with require() at runtime. */
+    externals?: (string | RegExp)[]
     plugins?: Plugin | Plugin[]
     loaders?: Loader[]
   }
   preload?: {
     entries?: string[] | Record<string, string>
     output?: string
+    /** Relative entry filename. Use [name] for multiple preload entries. */
+    filename?: string
+    externals?: (string | RegExp)[]
     plugins?: Plugin | Plugin[]
     loaders?: Loader[]
   }
   renderer?: {
     plugins?: Plugin | Plugin[]
-    loaders?: Loader[]
+    loaders?: Loader | Loader[]
   }
   build?: {
     hotReload?: boolean
@@ -117,38 +124,6 @@ export interface ElectronConfig {
     inspectPort?: number
     electronArgs?: string[]
   }
-}
-
-/**
- * 这里复写了 ModuleFederationPluginOptions，因为 ModuleFederationPluginOptions 是从 module-federation/sdk 导入的，remoteType和rspack的remoteType不一样
- */
-export interface ModuleFederationOptions extends Omit<
-  ModuleFederationPluginOptions,
-  'remoteType'
-> {
-  remoteType?:
-    | 'var'
-    | 'module'
-    | 'assign'
-    | 'this'
-    | 'window'
-    | 'self'
-    | 'global'
-    | 'commonjs'
-    | 'commonjs2'
-    | 'commonjs-module'
-    | 'commonjs-static'
-    | 'amd'
-    | 'amd-require'
-    | 'umd'
-    | 'umd2'
-    | 'jsonp'
-    | 'system'
-    | 'promise'
-    | 'import'
-    | 'script'
-    | 'module-import'
-    | 'node-commonjs'
 }
 
 export interface RspackConfig {
@@ -185,16 +160,10 @@ export interface RspackConfig {
 
   /**
    * SWC 内置转换选项。
-   * `experiments.import` 作为兼容别名保留，内部会迁移到 Rspack 2.0 的 `transformImport`。
+   * 通过 `transformImport` 配置按需导入。
    * @see {@link https://rspack.rs/guide/features/builtin-swc-loader#transformimport}
    */
   experiments?: RspackExperiments
-
-  /**
-   * 模块联邦
-   * @see {@link https://module-federation.io/zh/blog/announcement.html}
-   */
-  moduleFederation?: ModuleFederationOptions | ModuleFederationOptions[]
 
   /**
    * CDN 配置
@@ -248,6 +217,8 @@ export interface BundleConfig {
 }
 
 export interface SourceConfig {
+  /** Application-relative or absolute tsconfig file used by the Rspack resolver. */
+  tsconfig?: string
   define?: DefinePluginOptions
   alias?: Record<string, string>
   extensions?: string[]
@@ -255,6 +226,13 @@ export interface SourceConfig {
 
 export interface DevConfig {
   port?: number
+  /** 开发服务监听地址，默认沿用打包器设置。 */
+  host?: string
+  /** Rspack 开发服务的静态目录及挂载路径，默认使用 public 和 output.base。 */
+  static?: {
+    directory?: string
+    publicPath?: string
+  }
   proxy?: import('@rspack/dev-server').Configuration['proxy']
   https?: boolean | import('https').ServerOptions
   pages?: string[] | false
@@ -281,39 +259,7 @@ export interface UserConfig {
   dev?: DevConfig
   output?: OutputConfig
   library?: LibraryConfig
-  electron?: ElectronConfig
-}
-
-export interface LegacyRspackConfig extends Omit<RspackConfig, 'cdn'> {
-  cdnOptions?: CdnPluginOptions
-}
-
-export interface LegacyUserConfig {
-  bundler?: Bundler
-  plugins?: IkarosPlugin[]
-  quiet?: boolean
-  target?: 'pc' | 'mobile'
-  pages?: Pages
-  enablePages?: string[] | false
-  define?: DefinePluginOptions
-  rspack?: LegacyRspackConfig
-  vite?: ViteConfig
-  server?: DevConfig
-  build?: {
-    base?: string
-    assetsDir?: string
-    gzip?: boolean
-    sourceMap?: boolean
-    outDirName?: string
-    outReport?: boolean
-    cache?: boolean
-    dependencyCycleCheck?: boolean
-  }
-  resolve?: {
-    alias?: Record<string, string>
-    extensions?: string[]
-  }
-  library?: LibraryConfig
+  federation?: FederationConfig
   electron?: ElectronConfig
 }
 
@@ -333,77 +279,7 @@ export type ConfigEnvPre = Readonly<{
 export type UserConfigFn<C> = (envPre: ConfigEnvPre) => C | Promise<C>
 
 export type UserConfigWebExport =
-  | UserConfig
-  | Promise<UserConfig>
-  | UserConfigFn<UserConfig>
-
-export interface MigrateLegacyConfigResult {
-  config: UserConfig
-  diagnostics: string[]
-}
-
-export function migrateLegacyConfig(
-  legacy: LegacyUserConfig,
-): MigrateLegacyConfigResult {
-  const diagnostics: string[] = []
-  const output: OutputConfig = {
-    base: legacy.build?.base,
-    assetsDir: legacy.build?.assetsDir,
-    gzip: legacy.build?.gzip,
-    sourceMap: legacy.build?.sourceMap,
-    dir: legacy.build?.outDirName,
-    report: legacy.build?.outReport,
-    cache: legacy.build?.cache,
-    checkCycles: legacy.build?.dependencyCycleCheck,
-  }
-
-  const config: UserConfig = {
-    app: legacy.target ? { target: legacy.target } : undefined,
-    log: legacy.quiet ? { level: 'quiet' } : undefined,
-    plugins: legacy.plugins,
-    bundle:
-      legacy.bundler || legacy.rspack || legacy.vite
-        ? {
-            adapter: legacy.bundler,
-            rspack: legacy.rspack
-              ? {
-                  ...legacy.rspack,
-                  cdn: legacy.rspack.cdnOptions,
-                }
-              : undefined,
-            vite: legacy.vite,
-          }
-        : undefined,
-    source:
-      legacy.define || legacy.resolve
-        ? {
-            define: legacy.define,
-            alias: legacy.resolve?.alias,
-            extensions: legacy.resolve?.extensions,
-          }
-        : undefined,
-    pages: legacy.pages,
-    dev:
-      legacy.server || legacy.enablePages !== undefined
-        ? {
-            ...legacy.server,
-            pages: legacy.enablePages,
-          }
-        : undefined,
-    output: Object.values(output).some((value) => value !== undefined)
-      ? output
-      : undefined,
-    library: legacy.library,
-    electron: legacy.electron,
-  }
-
-  diagnostics.push('已将 v2 配置字段迁移到 v3 语义配置结构。')
-  if (legacy.rspack?.cdnOptions) {
-    diagnostics.push('rspack.cdnOptions 已迁移为 bundle.rspack.cdn。')
-  }
-
-  return { config, diagnostics }
-}
+  UserConfig | Promise<UserConfig> | UserConfigFn<UserConfig>
 
 /** 辅助工具函数 */
 export const defineConfig = (config?: UserConfigWebExport) => config

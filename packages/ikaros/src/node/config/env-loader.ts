@@ -113,6 +113,7 @@ export async function getEnv(
     const previousValue = process.env[key]
     if (previousValue !== undefined) {
       env[key] = previousValue
+      keySources[key] = 'process.env'
       continue
     }
 

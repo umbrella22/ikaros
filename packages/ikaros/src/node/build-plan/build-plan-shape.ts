@@ -90,21 +90,16 @@ export function collectBuildPlanShapeViolations(value: unknown): string[] {
   }
 
   if (
-    value.app !== undefined &&
-    (!isRecord(value.app) ||
-      (value.app.target !== 'pc' && value.app.target !== 'mobile'))
+    !isRecord(value.app) ||
+    (value.app.target !== 'pc' && value.app.target !== 'mobile')
   ) {
-    violations.push("app.target must be 'pc' or 'mobile' when app is provided")
+    violations.push("app.target must be 'pc' or 'mobile'")
   }
-
   if (
-    value.log !== undefined &&
-    (!isRecord(value.log) ||
-      (value.log.level !== 'normal' && value.log.level !== 'quiet'))
+    !isRecord(value.log) ||
+    (value.log.level !== 'normal' && value.log.level !== 'quiet')
   ) {
-    violations.push(
-      "log.level must be 'normal' or 'quiet' when log is provided",
-    )
+    violations.push("log.level must be 'normal' or 'quiet'")
   }
 
   if (value.contextPkg !== undefined && !isRecord(value.contextPkg)) {

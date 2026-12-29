@@ -1,4 +1,6 @@
+import { resolve } from 'node:path'
 import { Command, Option } from 'commander'
+import fse from 'fs-extra'
 
 import { createIkaros } from '../core/create-ikaros'
 import { Command as IkarosCommand } from '../compile/compile-context'
@@ -7,54 +9,56 @@ import {
   type CompileCliOptions,
 } from '../compile/index'
 import { logger } from '../shared/logger'
-
-export {
-  inspectConfig,
-  type InspectEnvDiagnostics,
-  type InspectConfigParams,
-  type InspectConfigResult,
-  type InspectHookDiagnostics,
-  type InspectWatchDiagnostics,
-} from './inspect-config'
-export {
-  serializeConfig,
-  type SerializedInspectValue,
-} from './serialize-config'
+import { diffInspectReports, redactInspectReport } from './reports'
 
 type InspectCliOptions = CompileCliOptions & {
   command: IkarosCommand
   output?: string
+  explain?: string
+  diff?: string[]
+  redact?: boolean
 }
 
-export async function startInspect(options: InspectCliOptions): Promise<void> {
-  try {
+async function startInspect(options: InspectCliOptions): Promise<void> {
+  const { command, platform, config, output, explain, diff, redact } = options
+  if (diff && diff.length !== 2) throw new Error('--diff requires two modes')
+  const full = !diff && explain === undefined && !redact
+  const inspectMode = async (mode?: string) => {
     const ikaros = await createIkaros({
-      options: {
-        mode: options.mode,
-        platform: options.platform,
-      },
-      configFile: options.config,
+      options: { mode, platform },
+      configFile: config,
     })
-
-    const result = await ikaros.inspectConfig({
-      command: options.command,
-      writeToDisk: true,
-      outputFile: options.output,
+    return ikaros.inspectConfig({
+      command,
+      explain,
+      writeToDisk: full,
+      outputFile: output,
     })
-
-    logger.done({
-      text: `inspect 配置已写入 ${result.outputFile}`,
-    })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    process.stderr.write(`${message}\n`)
-    process.exit(1)
   }
+
+  // dotenv temporarily populates process.env. Finish cleanup for the first
+  // mode before loading the next. Never persist intermediate full reports.
+  const first = await inspectMode(diff ? diff[0] : options.mode)
+  let file = first.outputFile
+  if (!full) {
+    const report = diff
+      ? diffInspectReports(first, await inspectMode(diff[1]), redact)
+      : redact
+        ? redactInspectReport(first)
+        : { schemaVersion: first.schemaVersion, ...first.explanation }
+    const text = JSON.stringify(report, null, 2) + '\n'
+    if (!output) {
+      process.stdout.write(text)
+      return
+    }
+    file = resolve(output)
+    await fse.outputFile(file, text)
+  }
+  logger.done({ text: `inspect 配置已写入 ${file}` })
 }
 
 export function commander(program: Command): void {
   const inspect = program
-
     .command('inspect')
     .description('Inspect resolved config')
 
@@ -64,9 +68,28 @@ export function commander(program: Command): void {
       .default(IkarosCommand.BUILD),
   )
   inspect.option('-o, --output <file>', 'write inspect result to file')
+  inspect.option(
+    '--explain <field>',
+    'trace a field through plugins and targets',
+  )
+  inspect.addOption(
+    new Option('--diff <modes...>', 'compare two modes by plan id').conflicts([
+      'mode',
+      'explain',
+    ]),
+  )
+  inspect.option(
+    '--redact',
+    'emit a shareable summary without configuration values',
+  )
   addCommonCompileOptions(inspect)
-
   inspect.action(async (options: InspectCliOptions) => {
-    await startInspect(options)
+    try {
+      await startInspect(options)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`${message}\n`)
+      process.exitCode = 1
+    }
   })
 }

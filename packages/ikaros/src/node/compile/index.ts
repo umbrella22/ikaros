@@ -12,7 +12,6 @@ import type { ImportMetaBaseEnv } from '../../types/env'
 const Platform: Record<string, ImportMetaBaseEnv['PLATFORM']> = {
   WEB: 'web',
   DESKTOPCLIENT: 'desktopClient',
-  ELECTRON: 'desktopClient', // 别名，与文档保持一致
 }
 
 export type CompileCliOptions = CompileOptions & {
@@ -35,13 +34,7 @@ export function addCommonCompileOptions(command: Command): void {
   }
 }
 
-/**
- * 启动编译
- *
- * P3 重构后统一委托给 runCompile() 管线处理，
- * 不再在此处按 platform 手动分发到不同的 CompileService 类。
- */
-export async function startCompile(params: CompileServeParams): Promise<void> {
+async function startCompile(params: CompileServeParams): Promise<void> {
   try {
     const ikaros = await createIkaros({
       options: params.options,

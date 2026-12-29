@@ -89,11 +89,9 @@ describe('normalizeConfig', () => {
         bundle: {
           rspack: {
             plugins: [plugin],
-            moduleFederation: {
-              name: 'app',
-            },
           },
         },
+        federation: { name: 'app' },
       },
     })
 
@@ -108,7 +106,7 @@ describe('normalizeConfig', () => {
     })
     expect(config.resolve.extensions).toEqual(['.ts', '.tsx'])
     expect(config.rspack.plugins).toEqual([plugin])
-    expect(config.rspack.moduleFederation).toEqual([{ name: 'app' }])
+    expect(config.federation).toEqual({ name: 'app', role: 'host' })
     expect(config.isReact).toBe(true)
     expect(config.isVue).toBe(false)
     expect(config.browserslist).toBe(BROWSERSLIST.mobile.join(','))

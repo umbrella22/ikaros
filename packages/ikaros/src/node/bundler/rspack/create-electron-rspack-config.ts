@@ -7,14 +7,39 @@ import type {
 } from '@rspack/core'
 
 import { Command } from '../../compile/compile-context'
-import {
-  ELECTRON_DEFAULT_OUTPUT,
-  extensions,
-  resolveCLI,
-} from '../../shared/constants'
+import { extensions, resolveCLI } from '../../shared/constants'
 import type { BuildPlan } from '../../build-plan'
 import { CreateLoader, CreatePlugins } from './loader-plugin-helper'
-import { createRspackWatchOptions } from '../../compile/web/rspack-config-sections'
+import {
+  createRspackWatchOptions,
+  rspackTsConfig,
+} from '../../compile/web/rspack-config-sections'
+
+function entryFilename(
+  target: 'main' | 'preload',
+  name: string,
+  pattern = '[name].js',
+) {
+  const file = pattern.replaceAll('[name]', () => name).replaceAll('\\', '/')
+  if (
+    /[\[\]:\0]/.test(file) ||
+    file.split('/').some((part) => !part || part === '..' || part === '.')
+  ) {
+    throw new Error(
+      `electron.${target}.filename 必须是输出目录内的相对文件名，仅支持 [name] 占位符: ${file}`,
+    )
+  }
+  return file
+}
+
+function electronExternals(
+  deps?: (string | RegExp)[],
+): Pick<Configuration, 'externals' | 'externalsType'> {
+  const electron = { electron: 'commonjs electron' }
+  return deps?.length
+    ? { externals: [electron, ...deps], externalsType: 'commonjs' }
+    : { externals: electron }
+}
 
 function resolveMainEntry(
   plan: BuildPlan,
@@ -85,6 +110,7 @@ function resolvePreloadEntries(plan: BuildPlan): Record<string, string> {
 
 function createElectronResolve(plan: BuildPlan): Configuration['resolve'] {
   return {
+    ...rspackTsConfig(plan),
     alias: {
       '@': join(plan.context, 'src'),
       ...plan.source.alias,
@@ -147,7 +173,7 @@ export function createElectronMainRspackConfig(plan: BuildPlan): Configuration {
     output: {
       clean: command === Command.BUILD,
       path: resolveMainOutputDir(plan, resolveContext),
-      filename: 'main.js',
+      filename: entryFilename('main', 'main', plan.electron?.main?.filename),
       pathinfo: false,
     },
     stats: 'none',
@@ -156,9 +182,7 @@ export function createElectronMainRspackConfig(plan: BuildPlan): Configuration {
       rules: [...rules, ...(plan.electron?.main?.loaders ?? [])],
     },
     plugins: [...plugins, ...normalizeList(plan.electron?.main?.plugins)],
-    externals: {
-      electron: 'commonjs electron',
-    },
+    ...electronExternals(plan.electron?.main?.externals),
   }
 }
 
@@ -169,34 +193,45 @@ export function createElectronPreloadRspackConfigs(
     createElectronBaseConfig(plan)
   const outputDir = resolvePreloadOutputDir(plan, resolveContext)
 
+  const files = new Set<string>()
   return Object.entries(resolvePreloadEntries(plan)).map(
-    ([name, entryPath]) => ({
-      mode: env,
-      target: 'electron-preload',
-      context: plan.context,
-      entry: {
-        [name]: resolveContext(entryPath),
-      },
-      resolve: createElectronResolve(plan),
-      output: {
-        clean: command === Command.BUILD,
-        path: outputDir,
-        filename: `${name}.js`,
-        pathinfo: false,
-      },
-      stats: 'none',
-      watchOptions: createRspackWatchOptions(),
-      module: {
-        rules: [...rules, ...(plan.electron?.preload?.loaders ?? [])],
-      },
-      plugins: [...plugins, ...normalizeList(plan.electron?.preload?.plugins)],
-      externals: {
-        electron: 'commonjs electron',
-      },
-    }),
+    ([name, entryPath]) => {
+      const filename = entryFilename(
+        'preload',
+        name,
+        plan.electron?.preload?.filename,
+      )
+      if (files.has(filename)) {
+        throw new Error(
+          `electron.preload.filename 输出冲突: ${filename}，多个入口请使用 [name]`,
+        )
+      }
+      files.add(filename)
+      return {
+        mode: env,
+        target: 'electron-preload',
+        context: plan.context,
+        entry: {
+          [name]: resolveContext(entryPath),
+        },
+        resolve: createElectronResolve(plan),
+        output: {
+          clean: command === Command.BUILD,
+          path: outputDir,
+          filename,
+          pathinfo: false,
+        },
+        stats: 'none',
+        watchOptions: createRspackWatchOptions(),
+        module: {
+          rules: [...rules, ...(plan.electron?.preload?.loaders ?? [])],
+        },
+        plugins: [
+          ...plugins,
+          ...normalizeList(plan.electron?.preload?.plugins),
+        ],
+        ...electronExternals(plan.electron?.preload?.externals),
+      }
+    },
   )
-}
-
-export function getDefaultElectronRendererOutput(): string {
-  return ELECTRON_DEFAULT_OUTPUT
 }

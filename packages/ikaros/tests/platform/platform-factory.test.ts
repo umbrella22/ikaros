@@ -59,6 +59,52 @@ describe('createPlatformAdapter', () => {
     await rm(fixtureRoot, { recursive: true, force: true })
   })
 
+  it('保留桌面模块初始化失败的原因', async () => {
+    const context = await mkdtemp(join(tmpdir(), 'ikaros-platform-'))
+    try {
+      const dir = join(
+        context,
+        'node_modules/@ikaros-cli/ikaros-platform-desktop-client',
+      )
+      await mkdir(dir, { recursive: true })
+      await writeFile(
+        join(dir, 'index.js'),
+        "throw new Error('initialization failed')",
+      )
+      const adapter = createPlatformAdapter('desktopClient', { context })
+      await expect(adapter.createPlans({} as never)).rejects.toThrow(
+        /已安装但加载失败.*initialization failed/,
+      )
+    } finally {
+      await rm(context, { recursive: true, force: true })
+    }
+  })
+
+  it('阻止缺少 v4 接口的桌面平台静默丢弃联邦配置', async () => {
+    const context = await mkdtemp(join(tmpdir(), 'ikaros-platform-'))
+    try {
+      const dir = join(
+        context,
+        'node_modules/@ikaros-cli/ikaros-platform-desktop-client',
+      )
+      await mkdir(dir, { recursive: true })
+      await writeFile(
+        join(dir, 'package.json'),
+        JSON.stringify({ exports: './index.mjs' }),
+      )
+      await writeFile(
+        join(dir, 'index.mjs'),
+        "export const ElectronDesktopPlatformInstance = {name:'desktopClient', async createPlans(){return []}, async run(){}}",
+      )
+      const adapter = createPlatformAdapter('desktopClient', { context })
+      await expect(adapter.createPlans({} as never)).rejects.toThrow(
+        /desktopClient.*v4/,
+      )
+    } finally {
+      await rm(context, { recursive: true, force: true })
+    }
+  })
+
   it('desktopClient 并发首次调用应只加载并实例化一次适配器', async () => {
     const fixtureRoot = await mkdtemp(join(tmpdir(), 'ikaros-platform-'))
     const packageRoot = join(
@@ -84,7 +130,8 @@ describe('createPlatformAdapter', () => {
         "import { readFileSync, writeFileSync } from 'node:fs'",
         `const counterFile = ${JSON.stringify(counterFile)}`,
         "const current = Number(readFileSync(counterFile, 'utf8'))",
-        "writeFileSync(counterFile, String(current + 1))",
+        'writeFileSync(counterFile, String(current + 1))',
+        'export const adapterApiVersion = 4',
         'export const ElectronDesktopPlatformInstance = {',
         "  name: 'desktopClient',",
         '  async createPlans() { return [] },',
@@ -98,7 +145,10 @@ describe('createPlatformAdapter', () => {
       context: fixtureRoot,
     })
 
-    await Promise.all([adapter.createPlans({} as never), adapter.run({} as never)])
+    await Promise.all([
+      adapter.createPlans({} as never),
+      adapter.run({} as never),
+    ])
 
     await expect(readFile(counterFile, 'utf8')).resolves.toBe('1')
 
@@ -135,6 +185,7 @@ describe('createPlatformAdapter', () => {
     await writeFile(
       join(packageRoot, 'index.mjs'),
       [
+        'export const adapterApiVersion = 4',
         'export const ElectronDesktopPlatformInstance = {',
         "  name: 'desktopClient',",
         "  async createPlans() { return [{ id: 'renderer' }] },",

@@ -3,42 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const entrypointMocks = vi.hoisted(() => {
   const parseAsyncSpy = vi.fn(async () => undefined)
   const versionSpy = vi.fn()
-  const commandSpy = vi.fn()
   const compileCommanderSpy = vi.fn()
   const inspectCommanderSpy = vi.fn()
-  const actionSpy = vi.fn()
-  const descriptionSpy = vi.fn()
-  const optionSpy = vi.fn()
-  const requiredOptionSpy = vi.fn()
-  const program = {
-    command: commandSpy,
-    parseAsync: parseAsyncSpy,
-    version: versionSpy,
-  }
-  const subCommand = {
-    action: actionSpy,
-    description: descriptionSpy,
-    option: optionSpy,
-    requiredOption: requiredOptionSpy,
-  }
-
+  const program = { parseAsync: parseAsyncSpy, version: versionSpy }
   versionSpy.mockImplementation(() => program)
-  commandSpy.mockImplementation(() => subCommand)
-  descriptionSpy.mockImplementation(() => subCommand)
-  requiredOptionSpy.mockImplementation(() => subCommand)
-  optionSpy.mockImplementation(() => subCommand)
-
   return {
-    actionSpy,
-    commandSpy,
     compileCommanderSpy,
-    descriptionSpy,
     inspectCommanderSpy,
-    optionSpy,
     parseAsyncSpy,
     program,
-    requiredOptionSpy,
-    subCommand,
     versionSpy,
   }
 })

@@ -7,13 +7,6 @@ import type {
   PlatformRunContext,
 } from '../types'
 
-/**
- * Web 平台适配器
- *
- * 实现 PlatformAdapter 接口，替代原来的 WebCompileService。
- * - resolvePreConfig: 委托给 resolveWebPreConfig 解析 port/pages/browserslist 等
- * - compile: 通过 BundlerAdapter 创建配置并执行 dev/build
- */
 export class WebPlatformAdapter implements PlatformAdapter {
   readonly name = 'web' as const
 
@@ -35,8 +28,13 @@ export class WebPlatformAdapter implements PlatformAdapter {
   }
 
   async run(params: PlatformRunContext): Promise<void> {
-    const { command, plans, compileContext: ctx, pluginManager, executor } =
-      params
+    const {
+      command,
+      plans,
+      compileContext: ctx,
+      pluginManager,
+      executor,
+    } = params
     const plan = plans[0]
     if (!plan) {
       throw new Error('[ikaros] web platform requires one build plan')

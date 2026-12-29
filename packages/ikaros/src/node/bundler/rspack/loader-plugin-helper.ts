@@ -24,15 +24,13 @@ type ListItemType = RuleSetRule | Plugin
 export type RspackRuleItem = RspackSemanticItem<RuleSetRule>
 
 export type RspackExperiments = {
-  import?: Record<string, unknown>[]
   transformImport?: Record<string, unknown>[]
 }
 
 function resolveTransformImport(
   rspackExperiments?: RspackExperiments,
 ): Record<string, unknown>[] | undefined {
-  const transformImport =
-    rspackExperiments?.transformImport ?? rspackExperiments?.import
+  const transformImport = rspackExperiments?.transformImport
 
   return transformImport && transformImport.length > 0
     ? transformImport
@@ -206,7 +204,7 @@ export class CreateLoader extends BaseCreate<RuleSetRule> {
     ]
     return [
       ...builtinRules.map(({ id, value }) => tagRspackItem(id, value)),
-      ...buildCssLoaders(options?.css),
+      ...buildCssLoaders(this.context, this.isDev, options?.css),
       ...(options?.extraLoaders ?? []),
     ]
   }

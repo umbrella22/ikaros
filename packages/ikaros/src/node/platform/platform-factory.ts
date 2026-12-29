@@ -1,9 +1,11 @@
 // platform/platform-factory.ts — 平台适配器工厂
 
-import { createRequire } from 'node:module'
-import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import {
+  createProjectRequire,
+  isModuleNotFound,
+} from '../shared/optional-dependency'
 import type { PlatformAdapter } from './types'
 import { WebPlatformAdapter } from './web/web-platform'
 
@@ -15,10 +17,8 @@ export interface CreatePlatformAdapterOptions {
  * 动态类型：外部 desktop-client 包导出的 PlatformAdapter
  */
 type ExternalPlatformAdapterModule = {
+  adapterApiVersion?: number
   ElectronDesktopPlatformInstance?: PlatformAdapter
-  default?: {
-    ElectronDesktopPlatformInstance?: PlatformAdapter
-  }
 }
 
 /**
@@ -88,44 +88,46 @@ function createDesktopPlatformProxy(context?: string): PlatformAdapter {
 /**
  * 从用户项目的 node_modules 加载 desktop-client 包的 PlatformAdapter 实现。
  *
- * 加载失败时区分两类错误：
- * 1. 模块无法解析/加载 → 提示安装可选依赖
- * 2. 模块已加载但导出不符 → 提示已安装但加载失败
+ * 分别报告包缺失、模块加载失败与接口不兼容。
  */
 async function loadDesktopPlatformAdapter(
   context: string,
 ): Promise<PlatformAdapter> {
   const pkg = '@ikaros-cli/ikaros-platform-desktop-client'
 
-  const createMissingError = (cause?: unknown): Error => {
-    const lines = [
-      `你启用了 platform='desktopClient'，但未安装可选依赖 ${pkg}。`,
-      '',
-      '请安装后重试：',
-      `  pnpm add -D ${pkg}`,
-    ]
-    if (cause) {
-      const msg = cause instanceof Error ? cause.message : String(cause)
-      lines.push('', `原始错误: ${msg}`)
-    }
-    return new Error(lines.join('\n'))
+  const loadFailed = (cause: unknown) => {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    return new Error(
+      `${pkg} 已安装但加载失败，请确认与 ikaros v4 兼容。原始错误: ${message}`,
+      { cause },
+    )
   }
 
-  let mod: unknown
+  let resolved: string
   try {
-    const contextRequire = createRequire(join(context, './'))
-    const resolved = contextRequire.resolve(pkg)
-    mod = await import(pathToFileURL(resolved).href)
-  } catch (err) {
-    throw createMissingError(err)
+    resolved = createProjectRequire(context).resolve(pkg)
+  } catch (cause) {
+    if (!isModuleNotFound(cause)) throw loadFailed(cause)
+    throw new Error(
+      [
+        `你启用了 platform='desktopClient'，但未安装可选依赖 ${pkg}。`,
+        '',
+        '请安装后重试：',
+        `  pnpm add -D ${pkg}`,
+        '',
+        `原始错误: ${cause instanceof Error ? cause.message : String(cause)}`,
+      ].join('\n'),
+      { cause },
+    )
   }
 
-  // 兼容 ESM default export / named export
-  const exports =
-    (mod as ExternalPlatformAdapterModule).default ??
-    (mod as ExternalPlatformAdapterModule)
+  let exports: ExternalPlatformAdapterModule
+  try {
+    exports = await import(pathToFileURL(resolved).href)
+  } catch (error) {
+    throw loadFailed(error)
+  }
   const adapter = exports.ElectronDesktopPlatformInstance
-
   if (
     !adapter ||
     typeof adapter.createPlans !== 'function' ||
@@ -134,10 +136,15 @@ async function loadDesktopPlatformAdapter(
     throw new Error(
       [
         `${pkg} 已安装但加载失败：未找到有效的 ElectronDesktopPlatformInstance 导出。`,
-        '请确认安装的版本与 @ikaros-cli/ikaros 兼容（需 >=3.0）。',
+        '请确认安装的版本与 @ikaros-cli/ikaros 兼容（需 v4）。',
       ].join('\n'),
     )
   }
 
+  if (exports.adapterApiVersion !== 4) {
+    throw new Error(
+      `[ikaros] desktopClient 需要 v4 平台接口，请将 ${pkg} 升级到 v4 并与 @ikaros-cli/ikaros 一起使用。`,
+    )
+  }
   return adapter
 }

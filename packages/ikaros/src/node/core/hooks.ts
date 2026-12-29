@@ -17,13 +17,22 @@ export interface AsyncHook<TArgs> {
   getTapNames: () => string[]
 }
 
+export type ObserveWaterfall = (
+  plugin: string,
+  before: unknown,
+) => (after: unknown) => void
+
 export interface AsyncWaterfallHook<TValue, TContext = void> {
   tap: (
     name: string,
     handler: AsyncWaterfallHookHandler<TValue, TContext>,
   ) => void
   sort: (names: string[]) => void
-  call: (value: TValue, context: TContext) => Promise<TValue>
+  call: (
+    value: TValue,
+    context: TContext,
+    observe?: ObserveWaterfall,
+  ) => Promise<TValue>
   getTapNames: () => string[]
 }
 
@@ -64,14 +73,16 @@ export function createAsyncWaterfallHook<
 
     sort,
 
-    async call(value, context) {
+    async call(value, context, observe) {
       let current = value
 
       for (const tap of taps) {
+        const record = observe?.(tap.name, current)
         const next = await tap.handler(current, context)
         if (next !== undefined) {
           current = next
         }
+        record?.(current)
       }
 
       return current

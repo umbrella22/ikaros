@@ -4,6 +4,15 @@ import { configSchema } from '../../src/node/config/config-schema'
 describe('configSchema', () => {
   // ─── 有效配置 ──────────────────────────────────────────────────────────
 
+  it('只接受 experiments.transformImport，拒绝旧 import 别名', () => {
+    const parse = (experiments: unknown) =>
+      configSchema.safeParse({ bundle: { rspack: { experiments } } })
+    expect(parse({ transformImport: [{ libraryName: 'ui' }] }).success).toBe(
+      true,
+    )
+    expect(parse({ import: [] }).success).toBe(false)
+  })
+
   it('应接受最小的 rspack 配置', () => {
     const result = configSchema.safeParse({})
     expect(result.success).toBe(true)
@@ -42,7 +51,6 @@ describe('configSchema', () => {
           loaders: [{}],
           experiments: {},
           cdn: { modules: [] },
-          moduleFederation: {},
           css: {
             lightningcss: { targets: 'defaults' },
             sourceMap: true,
@@ -70,6 +78,7 @@ describe('configSchema', () => {
       dev: {
         port: 3000,
       },
+      federation: { name: 'app' },
     })
     expect(result.success).toBe(true)
   })

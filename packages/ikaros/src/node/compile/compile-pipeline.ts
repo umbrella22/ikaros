@@ -1,14 +1,5 @@
-// compile/compile-pipeline.ts — 统一编译管线入口
-
-import {
-  applyAdapterCapabilities,
-  assertBuildPlansFromPlatform,
-  createBuildPlanExecutor,
-} from '../build-plan'
-import { createBuiltinPlugins } from '../core/builtin-plugins'
-import { createPluginManager } from '../core/plugin-manager'
-import { createPlatformAdapter } from '../platform/platform-factory'
-import { resolveWebPreConfig } from './web/resolve-web-preconfig'
+import { collectAdapterConfigFiles } from '../federation/build-plan'
+import { resolveBuildSession } from './resolve-build-session'
 import { logger } from '../shared/logger'
 import {
   Command,
@@ -21,30 +12,6 @@ export interface CompileResult {
   watchFiles: string[]
 }
 
-function collectAdapterConfigFiles(
-  plans: Awaited<ReturnType<typeof applyAdapterCapabilities>>,
-): string[] {
-  return [
-    ...new Set(
-      plans.flatMap((plan) => {
-        const configFile = plan.adapterOptions.vite?.configFile
-        return plan.bundler === 'vite' && configFile ? [configFile] : []
-      }),
-    ),
-  ]
-}
-
-/**
- * 统一编译执行入口
- *
- * 线性流程：
- *   1. createCompileContext    — 加载 pkg、env、config
- *   2. createPluginManager     — 初始化框架插件并允许修改用户配置
- *   3. createPlatformAdapter   — 根据 platform 创建平台适配器
- *   4. resolvePreConfig        — 解析平台预配置（port、pages 等）
- *   5. createBundlerAdapter    — 根据 bundler 创建编译器适配器
- *   6. platform.compile        — 通过平台适配器执行编译
- */
 export async function runCompile(
   params: CompileServeParams,
 ): Promise<CompileResult> {
@@ -53,53 +20,34 @@ export async function runCompile(
   try {
     ctx = await createCompileContext(params)
 
-    const builtinPlugins = createBuiltinPlugins(ctx)
-    const pluginManager = createPluginManager({
-      compileContext: ctx,
-      builtinPlugins,
-      plugins: ctx.userConfig?.plugins ?? [],
-    })
-    await pluginManager.init()
-
-    const currentUserConfig = await pluginManager.applyIkarosConfig(
-      ctx.userConfig,
-    )
-
-    const platform = createPlatformAdapter(ctx.options.platform, {
-      context: ctx.context,
-    })
-
-    const resolvedCtx = {
-      ...ctx,
-      userConfig: currentUserConfig,
+    const { platform, compileContext, plans, pluginManager, executor } =
+      await resolveBuildSession(ctx)
+    const federationErrors: string[] = []
+    for (const plan of plans) {
+      if (!plan.federation) continue
+      for (const diagnostic of plan.diagnostics) {
+        if (
+          diagnostic.source !== 'federation' &&
+          diagnostic.source !== 'adapter-capabilities'
+        )
+          continue
+        if (diagnostic.level === 'error')
+          federationErrors.push(diagnostic.message)
+        if (
+          diagnostic.source === 'federation' &&
+          diagnostic.level === 'warning'
+        ) {
+          logger.warning({ text: diagnostic.message })
+        }
+      }
     }
-    const preConfig = await pluginManager.applyNormalizedConfig(
-      await resolveWebPreConfig({
-        command: ctx.command,
-        context: ctx.context,
-        resolveContext: ctx.resolveContext,
-        getUserConfig: async () => resolvedCtx.userConfig,
-        isElectron: platform.name === 'desktopClient',
-      }),
-    )
-    const basePlans = await platform.createPlans({
-      command: ctx.command,
-      compileContext: resolvedCtx,
-      config: preConfig,
-    })
-    assertBuildPlansFromPlatform(basePlans)
-    const plans = applyAdapterCapabilities(
-      await pluginManager.applyBuildPlans(basePlans),
-    )
-    const executor = createBuildPlanExecutor({
-      compileContext: resolvedCtx,
-      pluginManager,
-    })
-
+    if (federationErrors.length) {
+      throw new Error(federationErrors.join('\n'))
+    }
     await platform.run({
       command: ctx.command,
       plans,
-      compileContext: resolvedCtx,
+      compileContext,
       pluginManager,
       executor,
       logger,
@@ -108,6 +56,11 @@ export async function runCompile(
     return {
       watchFiles: collectAdapterConfigFiles(plans),
     }
+  } catch (error) {
+    if (ctx?.command === Command.SERVER && !ctx.registerCleanup) {
+      ctx.envCleanup()
+    }
+    throw error
   } finally {
     if (ctx && ctx.command !== Command.SERVER) {
       ctx.envCleanup()

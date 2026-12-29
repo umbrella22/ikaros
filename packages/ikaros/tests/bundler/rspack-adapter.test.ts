@@ -1,9 +1,15 @@
+import { join } from 'node:path'
+import type { Configuration } from '@rspack/core'
 import { describe, expect, it } from 'vitest'
 
 import { RspackAdapter } from '../../src/node/bundler/rspack'
 import { createBuildPlan } from '../../src/node/build-plan'
-import type { CreateConfigParams } from '../../src/node/bundler/types'
+import type { CreateBuildPlanParams } from '../../src/node/build-plan'
+import { Command } from '../../src/node/compile/compile-context'
+import { configSchema } from '../../src/node/config/config-schema'
+import { normalizeConfig } from '../../src/node/config/normalize-config'
 import type { NormalizedConfig } from '../../src/node/config/normalize-config'
+import type { UserConfig } from '../../src/node/config/user-config'
 import { ELECTRON_RENDERER_SUBDIR } from '../../src/node/shared/constants'
 
 type DeepPartial<T> = {
@@ -36,8 +42,7 @@ const createNormalizedConfig = (
     rspack: {
       plugins: [],
       loaders: [],
-      experiments: { import: [] },
-      moduleFederation: [],
+      experiments: { transformImport: [] },
       cdnOptions: { modules: [] },
       css: {},
     },
@@ -93,8 +98,6 @@ const createNormalizedConfig = (
         ...base.rspack.experiments,
         ...(overrides?.rspack?.experiments ?? {}),
       },
-      moduleFederation:
-        overrides?.rspack?.moduleFederation ?? base.rspack.moduleFederation,
       cdnOptions: {
         ...base.rspack.cdnOptions,
         ...(overrides?.rspack?.cdnOptions ?? {}),
@@ -128,43 +131,24 @@ const createNormalizedConfig = (
   }
 }
 
-const createParams = (
-  command: CreateConfigParams['command'],
-  overrides?: Omit<Partial<CreateConfigParams>, 'config'> & {
-    config?: DeepPartial<NormalizedConfig>
-  },
-): CreateConfigParams => {
-  const config = createNormalizedConfig(overrides?.config)
-
-  return {
-    command,
-    mode: undefined,
-    env: {},
-    context: process.cwd(),
-    contextPkg: { name: 'test-app', version: '0.0.1' },
-    resolveContext: resolveTestContext,
-    ...overrides,
-    config,
-  }
-}
-
 const createPlan = (
-  command: CreateConfigParams['command'],
-  overrides?: Omit<Partial<CreateConfigParams>, 'config'> & {
+  command: CreateBuildPlanParams['command'],
+  overrides?: Omit<Partial<CreateBuildPlanParams>, 'config'> & {
     config?: DeepPartial<NormalizedConfig>
   },
 ) => {
-  const params = createParams(command, overrides)
+  const config = createNormalizedConfig(overrides?.config)
+  const target = config.isElectron ? 'electron-renderer' : 'web'
   return createBuildPlan({
-    id: params.config.isElectron ? 'electron-renderer' : 'web',
+    id: target,
     command,
-    platform: params.config.isElectron ? 'desktopClient' : 'web',
-    target: params.config.isElectron ? 'electron-renderer' : 'web',
-    mode: params.mode,
-    context: params.context,
-    contextPkg: params.contextPkg,
-    env: params.env,
-    config: params.config,
+    platform: config.isElectron ? 'desktopClient' : 'web',
+    target,
+    context: process.cwd(),
+    contextPkg: { name: 'test-app', version: '0.0.1' },
+    env: {},
+    ...overrides,
+    config,
   })
 }
 
@@ -211,7 +195,7 @@ describe('RspackAdapter', () => {
               },
             },
             experiments: {
-              import: [
+              transformImport: [
                 {
                   libraryName: 'antd',
                   style: true,
@@ -303,9 +287,9 @@ describe('RspackAdapter', () => {
     // ikaros 只保留 parser 默认,不强加 transform.react —— Vue/非 React 项目不受影响
     expect(readReact(jsxRule)).toBeUndefined()
     expect(readReact(tsxRule)).toBeUndefined()
-    expect((jsxRule?.options?.jsc as { parser?: unknown })?.parser).toMatchObject(
-      { syntax: 'ecmascript', jsx: true },
-    )
+    expect(
+      (jsxRule?.options?.jsc as { parser?: unknown })?.parser,
+    ).toMatchObject({ syntax: 'ecmascript', jsx: true })
   })
 
   it('应组装可复用的 web 输出与 dev server 配置', () => {
@@ -352,11 +336,13 @@ describe('RspackAdapter', () => {
     )
     expect(
       String(
-        (config as {
-          devServer?: {
-            historyApiFallback?: { rewrites?: Array<{ to?: unknown }> }
+        (
+          config as {
+            devServer?: {
+              historyApiFallback?: { rewrites?: Array<{ to?: unknown }> }
+            }
           }
-        }).devServer?.historyApiFallback?.rewrites?.[1]?.to,
+        ).devServer?.historyApiFallback?.rewrites?.[1]?.to,
       ),
     ).not.toContain('\\')
   })
@@ -378,9 +364,106 @@ describe('RspackAdapter', () => {
 
     expect(config).toHaveProperty('target', 'electron-renderer')
     expect(config).toHaveProperty('output.publicPath', './')
+    expect(config).toHaveProperty('output.globalObject', 'globalThis')
     expect(config).toHaveProperty(
       'output.path',
       resolveTestContext('custom-electron-dist', ELECTRON_RENDERER_SUBDIR),
     )
+  })
+
+  it.each(['server', 'build'] as const)(
+    '只在 %s 的 Electron renderer 应用中追加单个或数组形式的插件和规则',
+    (command) => {
+      const adapter = new RspackAdapter()
+      const first = { apply() {} }
+      const second = { apply() {} }
+      const common = { test: /\.common$/, type: 'asset/source' }
+      const rule = { test: /\.renderer$/, type: 'asset/source' }
+      const other = { test: /\.renderer2$/, type: 'asset/inline' }
+      const plan = createPlan(command, {
+        config: { isElectron: true, rspack: { loaders: [common] } },
+      })
+      for (const renderer of [
+        { plugins: first, loaders: rule },
+        { plugins: [first, second], loaders: [rule, other] },
+      ]) {
+        plan.electron = { renderer }
+        const config = adapter.createConfig(plan) as Configuration
+        const multiple = Array.isArray(renderer.loaders)
+        expect(config.plugins).toEqual(multiple ? [first, second] : [first])
+        expect(config.module?.rules?.slice(multiple ? -3 : -2)).toEqual(
+          multiple ? [common, rule, other] : [common, rule],
+        )
+        expect(config.output?.globalObject).toBe('globalThis')
+        expect(plan.adapterOptions.rspack?.loaders).toEqual([common])
+        for (const target of [
+          'web',
+          'electron-main',
+          'electron-preload',
+        ] as const) {
+          const result = adapter.createConfig({
+            ...plan,
+            target,
+            platform: target === 'web' ? 'web' : 'desktopClient',
+          })
+          for (const item of Array.isArray(result) ? result : [result]) {
+            expect(item.plugins).not.toContain(first)
+            expect(item.module?.rules).not.toContain(rule)
+            expect(item.output?.globalObject).toBeUndefined()
+          }
+        }
+      }
+    },
+  )
+
+  it('从 dev 配置到最终计划映射监听地址和静态目录，保持应用资源前缀独立', async () => {
+    const dev = {
+      host: '127.0.0.1',
+      static: { directory: 'src/renderer/static', publicPath: '/files/' },
+    }
+    const config = await normalizeConfig({
+      command: Command.SERVER,
+      context: process.cwd(),
+      resolveContext: resolveTestContext,
+      userConfig: configSchema.parse({
+        dev,
+        output: { base: '/suite/' },
+      }) as UserConfig,
+    })
+    expect(config.server).toMatchObject(dev)
+    const plan = createPlan('server', { config })
+    expect(plan.dev).toMatchObject(dev)
+    plan.context = join(process.cwd(), 'updated')
+    const adapter = new RspackAdapter()
+    expect(adapter.createConfig(plan)).toMatchObject({
+      output: { publicPath: '/suite/' },
+      devServer: {
+        host: dev.host,
+        static: {
+          directory: join(plan.context, dev.static.directory),
+          publicPath: '/files/',
+        },
+      },
+    })
+    const absolute = join(process.cwd(), 'vendor')
+    plan.dev.static = { directory: absolute }
+    expect(adapter.createConfig(plan)).toHaveProperty('devServer.static', {
+      directory: absolute,
+      publicPath: '/suite/',
+    })
+    plan.dev.static = { publicPath: '/images/' }
+    expect(adapter.createConfig(plan)).toHaveProperty('devServer.static', {
+      directory: join(plan.context, 'public'),
+      publicPath: '/images/',
+    })
+  })
+
+  it.each([
+    { host: ' ' },
+    { static: { directory: '' } },
+    { static: { publicPath: 42 } },
+    { static: { unknown: true } },
+  ])('拒绝无效 dev 配置 %j', (dev) => {
+    expect(configSchema.safeParse({ dev }).success).toBe(false)
   })
 })

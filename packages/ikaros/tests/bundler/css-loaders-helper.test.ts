@@ -1,145 +1,163 @@
-import { describe, expect, it } from 'vitest'
-import type { RuleSetRule } from '@rspack/core'
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildCssLoaders,
-  installRspackStylePreprocessor,
+  type CssLoaderOptions,
 } from '../../src/node/bundler/rspack/css-loaders-helper'
-import {
-  createRspackSemanticRegistry,
-  getRspackItemId,
-} from '../../src/node/bundler/rspack/semantic-registry'
-import type { BuildPlan } from '../../src/node/build-plan'
-import type {
-  IkarosPluginAPI,
-  ModifyRspackRulesHandler,
-} from '../../src/node/core/plugin-api'
+import { getRspackItemId } from '../../src/node/bundler/rspack/semantic-registry'
 
-describe('buildCssLoaders', () => {
-  it('keeps all style IDs and gives each missing plugin an installation hint', () => {
-    const rules = buildCssLoaders()
-    const extensions = {
-      less: 'less',
-      sass: 'sass',
-      scss: 'sass',
-      stylus: 'stylus',
-      styl: 'stylus',
-    }
-
-    for (const [extension, plugin] of Object.entries(extensions)) {
-      const rule = rules.find((rule) => rule.test.test(`style.${extension}`))
-      expect(getRspackItemId(rule)).toBe(`style:${extension}`)
-      expect(rule?.type).toBe('css/auto')
-      expect(rule?.use.at(-1)).toEqual({
-        loader: expect.stringContaining('missing-style-loader.cjs'),
-        options: {
-          message: expect.stringContaining(
-            `pnpm add -D @ikaros-cli/plugin-${plugin}`,
-          ),
-        },
-      })
-    }
+describe('Rspack style loaders', () => {
+  const loaders = join(import.meta.dirname, '../../dist/loaders')
+  let context: string
+  beforeEach(() => {
+    context = realpathSync(mkdtempSync(join(tmpdir(), 'ikaros-styles-')))
   })
+  afterEach(() => rmSync(context, { recursive: true, force: true }))
 
-  it('applies Lightning CSS options to plain and preprocessed CSS', () => {
-    const rules = buildCssLoaders({ lightningcss: { targets: 'defaults' } })
+  function compiler(name: string) {
+    const dir = join(context, 'node_modules', name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        name,
+        exports: { import: './index.mjs', require: './index.cjs' },
+      }),
+    )
+    writeFileSync(
+      join(dir, 'index.mjs'),
+      "throw new Error('must not import an unused compiler')",
+    )
+    return join(dir, 'index.mjs')
+  }
+
+  function loader(ext: string, css?: CssLoaderOptions, dev = false) {
+    const rule = buildCssLoaders(context, dev, css).find((item) =>
+      item.test.test('style.' + ext),
+    )!
+    expect(getRspackItemId(rule)).toBe('style:' + ext)
+    expect(rule.type).toBe('css/auto')
+    return rule.use[1]
+  }
+
+  it('普通 CSS 只用 Lightning CSS，缺编译器时到实际使用才报告安装命令', () => {
+    const rules = buildCssLoaders(context, false, {
+      lightningcss: { targets: 'defaults' },
+    })
+    expect(rules).toHaveLength(6)
     for (const rule of rules) {
       expect(rule.use[0]).toEqual({
         loader: 'builtin:lightningcss-loader',
         options: { targets: 'defaults' },
       })
     }
-    const css = rules.find((rule) => getRspackItemId(rule) === 'style:css')
-    expect(css?.use).toHaveLength(1)
-  })
-})
-
-describe('installRspackStylePreprocessor', () => {
-  function createHook(): ModifyRspackRulesHandler {
-    const api = {
-      modifyRspackRules(handler: ModifyRspackRulesHandler) {
-        installed = handler
-      },
-    } as IkarosPluginAPI
-    let installed!: ModifyRspackRulesHandler
-    installRspackStylePreprocessor(api, {
-      preprocessor: 'sass',
-      loader: '/project/sass-loader.js',
-      options: (extension, options) => ({ extension, ...options }),
-    })
-    return installed
-  }
-
-  function run(plan: Partial<BuildPlan>, css = buildCssLoaders()) {
-    const rules = createRspackSemanticRegistry<RuleSetRule>(
-      'rule',
-      css.map((rule) => ({ id: getRspackItemId(rule)!, value: rule })),
-    )
-    createHook()(rules, { plan } as Parameters<ModifyRspackRulesHandler>[1])
-    return rules
-  }
-
-  it('replaces both Sass placeholders and preserves the Lightning CSS chain', () => {
-    const rules = run({
-      command: 'server',
-      adapterOptions: {
-        rspack: {
-          plugins: [],
-          loaders: [],
-          experiments: {},
-          moduleFederation: [],
-          cdn: { modules: [] },
-          css: {
-            sourceMap: false,
-            sass: { additionalData: '$text: red;' },
-          },
-        },
-      },
-    })
-
-    for (const extension of ['scss', 'sass']) {
-      expect(rules.get(`style:${extension}`)?.use).toEqual([
-        { loader: 'builtin:lightningcss-loader', options: {} },
-        {
-          loader: '/project/sass-loader.js',
-          options: {
-            extension,
-            sourceMap: false,
-            additionalData: '$text: red;',
-          },
-        },
-      ])
+    expect(
+      rules.find((rule) => getRspackItemId(rule) === 'style:css')?.use,
+    ).toHaveLength(1)
+    for (const [ext, name] of Object.entries({
+      scss: 'sass-embedded',
+      sass: 'sass-embedded',
+      less: 'less',
+      stylus: 'stylus',
+      styl: 'stylus',
+    })) {
+      expect(loader(ext)).toEqual({
+        loader: join(loaders, 'missing-style-loader.mjs'),
+        options: { message: expect.stringContaining('pnpm add -D ' + name) },
+      })
     }
-    expect(rules.get('style:less')?.use).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          loader: expect.stringContaining('missing-style-loader.cjs'),
-        }),
-      ]),
-    )
+  })
+
+  it('使用应用的 ESM 入口，Sass 优先 embedded，允许显式选择', () => {
+    const sass = compiler('sass')
+    expect(loader('scss').options.implementation).toBe(sass)
+    const embedded = compiler('sass-embedded')
+    expect(loader('scss').options.implementation).toBe(embedded)
+    expect(
+      loader('sass', { sass: { implementation: 'sass' } }).options
+        .implementation,
+    ).toBe(sass)
+    expect(
+      loader('sass', { sass: { implementation: 'missing-compiler' } }).options
+        .message,
+    ).toContain('missing-compiler')
   })
 
   it.each([
-    { command: 'server', sourceMap: true },
-    { command: 'build', sourceMap: false },
-  ] as const)(
-    'defaults source maps to $sourceMap for $command',
-    ({ command, sourceMap }) => {
-      const rules = run({ command, adapterOptions: {} })
-      expect(rules.get('style:scss')?.use).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            options: expect.objectContaining({ sourceMap }),
-          }),
-        ]),
+    ['sass/private', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+    ['node:fs', 'ERR_INVALID_URL_SCHEME'],
+  ])(
+    '显式配置 %s 解析异常时立即报告配置项并保留原因',
+    (implementation, code) => {
+      compiler('sass')
+      expect(() =>
+        buildCssLoaders(context, false, { sass: { implementation } }),
+      ).toThrow(
+        expect.objectContaining({
+          message: expect.stringContaining(
+            'bundle.rspack.css.sass.implementation',
+          ),
+          cause: expect.objectContaining({ code }),
+        }),
       )
     },
   )
 
-  it('does not add style rules to an Electron main/preload ruleset', () => {
-    const rules = run(
-      { command: 'build', target: 'electron-main', adapterOptions: {} },
-      [],
+  it('对未指向真实文件的编译器入口按缺失处理', () => {
+    const sass = compiler('sass')
+    const embedded = compiler('sass-embedded')
+    rmSync(embedded)
+    expect(loader('scss').options.implementation).toBe(sass)
+    const missing = loader('sass', { sass: { implementation: embedded } })
+    expect(missing.options.message).toContain(
+      'bundle.rspack.css.sass.implementation',
     )
-    expect(rules.entries()).toEqual([])
+  })
+
+  it('区分 SFC 的缩进语法与 SCSS，保留选项回调和 additionalData', () => {
+    compiler('sass')
+    expect(
+      loader('sass', {
+        sass: { additionalData: '$n: 3', sassOptions: { quietDeps: true } },
+      }),
+    ).toMatchObject({
+      loader: join(loaders, 'sass-loader.mjs'),
+      options: {
+        additionalData: '$n: 3',
+        sassOptions: { syntax: 'indented', quietDeps: true },
+      },
+    })
+    const callback = loader('scss', {
+      sass: { sassOptions: (ctx: unknown) => ({ ctx }) },
+    }).options.sassOptions
+    expect(callback).toBeTypeOf('function')
+    if (typeof callback === 'function')
+      expect(callback('input')).toEqual({ syntax: 'scss', ctx: 'input' })
+  })
+
+  it('开发和生产使用不同 source map 默认值，预处理器的选项优先', () => {
+    const less = compiler('less')
+    const stylus = compiler('stylus')
+    expect(loader('less', {}, true)).toMatchObject({
+      loader: join(loaders, 'less-loader.mjs'),
+      options: { implementation: less, sourceMap: true },
+    })
+    expect(loader('stylus')).toMatchObject({
+      loader: join(loaders, 'stylus-loader.mjs'),
+      options: { implementation: stylus, sourceMap: false },
+    })
+    expect(loader('styl', { sourceMap: true }).options.sourceMap).toBe(true)
+    expect(
+      loader('less', { sourceMap: true, less: { sourceMap: false } }).options
+        .sourceMap,
+    ).toBe(false)
   })
 })

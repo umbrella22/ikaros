@@ -40,6 +40,8 @@ const createPlan = (entryImport: string | string[]): BuildPlan => ({
     checkCycles: false,
   },
   adapterOptions: {},
+  app: { target: 'pc' },
+  log: { level: 'normal' },
   capabilities: [],
   provenance: [],
   diagnostics: [],

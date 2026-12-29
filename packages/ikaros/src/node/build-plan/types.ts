@@ -1,3 +1,5 @@
+import type { FederationConfig } from '../federation/types'
+import type { resolveFederationShared } from '../federation/shared-contract'
 import type { ServerOptions as HttpsServerOptions } from 'node:https'
 
 import type {
@@ -12,9 +14,9 @@ import type { RspackExperiments } from '../bundler/rspack/loader-plugin-helper'
 import type { CdnPluginOptions } from '../plugins/cdn-plugin'
 import type {
   Bundler,
+  DevConfig,
   ElectronConfig,
   LibraryConfig,
-  ModuleFederationOptions,
 } from '../config/user-config'
 import type { PackageJson } from '../compile/compile-context'
 
@@ -33,6 +35,7 @@ export interface BuildPlanEntry {
 }
 
 export interface BuildPlanSource {
+  tsconfig?: string
   define: DefinePluginOptions
   alias: Record<string, string>
   extensions: string[]
@@ -40,7 +43,7 @@ export interface BuildPlanSource {
   browserslist: string
 }
 
-export interface BuildPlanDev {
+export interface BuildPlanDev extends Pick<DevConfig, 'host' | 'static'> {
   port: number
   proxy?: unknown
   https: boolean | HttpsServerOptions
@@ -49,6 +52,7 @@ export interface BuildPlanDev {
 
 export interface BuildPlanOutput {
   base: string
+  explicitBase?: boolean
   dir: string
   assetsDir: string
   gzip: boolean
@@ -63,7 +67,6 @@ export interface RspackAdapterOptions {
   swc?: SwcLoaderOptions
   loaders: Loader[]
   experiments: RspackExperiments
-  moduleFederation: ModuleFederationOptions[]
   cdn: CdnPluginOptions
   css: CssLoaderOptions
 }
@@ -90,9 +93,27 @@ export interface BuildPlanDiagnostic {
 export type AdapterCapabilityStatus = 'supported' | 'unsupported'
 
 export interface AdapterCapability {
-  id: 'output.cache' | 'output.gzip' | 'output.report' | 'output.checkCycles'
+  id:
+    | 'output.cache'
+    | 'output.gzip'
+    | 'output.report'
+    | 'output.checkCycles'
+    | 'dev.static'
+    | 'source.tsconfig'
+    | 'federation'
   status: AdapterCapabilityStatus
   message: string
+}
+
+export interface BuildPlanFederation extends FederationConfig {
+  role: NonNullable<FederationConfig['role']>
+  entryStrategy?: {
+    exposes: boolean
+    staticNames: string[]
+    bundledNames: string[]
+    publicPath: string
+  }
+  sharedResolution?: Awaited<ReturnType<typeof resolveFederationShared>>
 }
 
 export interface BuildPlan {
@@ -102,8 +123,8 @@ export interface BuildPlan {
   target: BuildTargetKind
   bundler: Bundler
   mode?: string
-  app?: { target: 'pc' | 'mobile' }
-  log?: { level: 'normal' | 'quiet' }
+  app: { target: 'pc' | 'mobile' }
+  log: { level: 'normal' | 'quiet' }
   context: string
   contextPkg?: PackageJson
   env: Record<string, unknown>
@@ -112,6 +133,7 @@ export interface BuildPlan {
   dev: BuildPlanDev
   output: BuildPlanOutput
   library?: LibraryConfig
+  federation?: BuildPlanFederation
   electron?: ElectronConfig
   adapterOptions: {
     rspack?: RspackAdapterOptions

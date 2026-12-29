@@ -12,7 +12,3 @@ export type ImportMetaEnv = Record<string, string | boolean | undefined>
 export interface ImportMeta {
   readonly env: Readonly<ImportMetaEnv & ImportMetaBaseEnv>
 }
-
-export interface CLIOptions {
-  configFile?: string
-}

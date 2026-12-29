@@ -1,38 +1,142 @@
 # @ikaros-cli/ikaros
 
-`@ikaros-cli/ikaros` 是 ikaros 的核心包，包含 CLI、配置系统、插件系统、默认 Rspack adapter、BuildPlan executor、inspect 和 watchdog。
+ikaros v4 以 Rspack 为默认引擎，为 Web 和 Electron 的每个构建目标生成可检查的 `BuildPlan`。运行 `ikaros inspect` 可查看插件修改轨迹、各目标的能力诊断和最终配置。使用顶层 `federation` 可校验共享依赖契约、组装预构建的 Remote 并生成交付索引。
 
-Vite 与 Electron 不内置在核心包中。需要时安装 `packages/contrlibs` 下发布的可选包，ikaros 会从用户项目依赖中懒加载它们。
-
-ikaros 面向通用前端工程：默认配置只覆盖跨框架的构建基础，尽量降低新项目的启动心智；当项目需要更细的 bundler 能力时，`bundle.rspack`、`bundle.vite` 和插件 hook 会保留原生配置出口。
+Vite 适配器和 Electron 桌面平台按需从应用加载。核心、适配器、平台和框架插件应使用相同主版本。
 
 ## 安装
 
 ```bash
-pnpm add -D @ikaros-cli/ikaros
+pnpm add -D @ikaros-cli/ikaros@4
 ```
 
 运行 CLI 需要 Node.js 24.0.0 或更高版本。
 
-Rspack 内置普通 CSS 支持。用到哪种预处理器，就在应用的 `package.json` 所在目录安装对应插件。ikaros 会在开发、构建和 `inspect` 时自动启用它。每个插件自带 loader 和编译器。
+## 样式
 
-| 样式文件 | 安装指令 |
-| --- | --- |
-| `.sass`、`.scss` | `pnpm add -D @ikaros-cli/plugin-sass` |
-| `.less` | `pnpm add -D @ikaros-cli/plugin-less` |
-| `.styl`、`.stylus` | `pnpm add -D @ikaros-cli/plugin-stylus` |
+普通 CSS 使用 Lightning CSS。Rspack 已包含预处理 loader，应用只需安装用到的编译器。v4 升级时移除旧样式插件依赖和注册代码，将传给插件的参数放到 `bundle.rspack.css` 对应字段中。
 
-已有项目可以用对应插件替换直接安装的 loader 和编译器。`bundle.rspack.css.sass`、`.less`、`.stylus` 继续接受各自的 loader 选项。
+| 样式文件           | 在应用目录安装                                    | Rspack 选项                |
+| ------------------ | ------------------------------------------------- | -------------------------- |
+| `.sass`、`.scss`   | `pnpm add -D sass-embedded` 或 `pnpm add -D sass` | `bundle.rspack.css.sass`   |
+| `.less`            | `pnpm add -D less`                                | `bundle.rspack.css.less`   |
+| `.styl`、`.stylus` | `pnpm add -D stylus`                              | `bundle.rspack.css.stylus` |
 
-Vite 项目使用原生 CSS 预处理。在应用中按需安装 `sass-embedded`、`less` 或 `stylus`，通过 `bundle.vite.config.css.preprocessorOptions` 配置。
+Rspack 的 Sass loader 支持 `sass-embedded` 和 `sass`。已验证 1.70.0、1.107.1 和 2.2.0。两者同时安装时默认使用 `sass-embedded`。以下配置显式选择 `sass`，并为 Less 设置计算模式。
 
-其他 Rspack 可选功能按需安装依赖。
+```js
+export default {
+  bundle: {
+    rspack: {
+      css: {
+        sass: { implementation: 'sass', sassOptions: { quietDeps: true } },
+        less: { lessOptions: { math: 'parens-division' } },
+      },
+    },
+  },
+}
+```
 
-| 功能 | 安装指令 |
-| --- | --- |
-| `output.report` 构建分析 | `pnpm add -D @rsdoctor/rspack-plugin` |
-| `output.gzip` 压缩 | `pnpm add -D compression-webpack-plugin` |
-| `bundle.rspack.moduleFederation` | `pnpm add -D @module-federation/enhanced` |
+没有安装编译器时仍可检查配置和构建普通 CSS。实际导入相应文件时，构建会提示缺少的编译器。Vite 项目也在应用中安装编译器，选项通过 `bundle.vite.config.css.preprocessorOptions` 传给 Vite。请按所用 Vite 版本的 peer 范围选择编译器，本仓库的 Vite 8 示例使用 `sass-embedded@1`。
+
+## 可选依赖
+
+| 功能                               | 安装指令                                     |
+| ---------------------------------- | -------------------------------------------- |
+| Rspack 的 `output.report` 构建分析 | `pnpm add -D @rsdoctor/rspack-plugin@^1.6.5` |
+| `output.gzip` 压缩                 | `pnpm add -D compression-webpack-plugin`     |
+| `federation` 模块联邦              | `pnpm add -D @module-federation/enhanced`    |
+
+## 模块联邦
+
+Remote 和 Host 的项目各自安装 `@module-federation/enhanced`，在 `ikaros.config.mjs` 的顶层 `federation` 中定义容器。旧字段 `bundle.rspack.moduleFederation` 已移除，配置校验会报错。升级时按下方示例重新定义容器。
+
+```js
+export default {
+  federation: {
+    name: 'catalog',
+    exposes: { './Panel': './src/Panel.ts' },
+    sharedContract: { file: './shared.json' },
+  },
+}
+```
+
+`ikaros build` 输出标准 `mf-manifest.json`、`mf-stats.json`、`remoteEntry.js` 及其 JS/CSS。Remote 默认从实际入口推导资源路径。指定 `output.base` 可固定部署地址。需要组装到任意 Host 子目录的 Remote 使用默认值。容器名在同一页面中应唯一。可以用 `role: 'host' | 'remote' | 'dual'` 明确角色，或由 `exposes` 和消费配置推导。需要生成 MF 类型时可显式设置 `dts: true`。
+
+### 共享依赖与应用启动
+
+`shared.json` 由参与协作的仓库决定，也可以由 npm 包公开导出 `./ikaros-shared.json`，并在 `sharedContract` 中直接填写包名。自定义导出使用 `{ package, subpath }`。
+
+```json
+{
+  "schemaVersion": 1,
+  "contractName": "ui-contract",
+  "contractVersion": "1.0.0",
+  "shared": { "vue": { "singleton": true, "requiredVersion": "^3.5.0" } }
+}
+```
+
+`federation.shared` 按依赖逐字段覆盖契约。支持 `singleton`、`requiredVersion`、`strictVersion`、`eager` 和 `import`。`strictVersionCheck` 默认为 `warn`，也可指定 `error` 在开发或构建时阻断，或 `off` 关闭本地和组装阶段的共享版本检查。仅从共享范围消费依赖时可设 `import: false`。运行 `ikaros inspect` 查看每个共享项的契约值、覆盖值、实际安装版本和最终配置。本地文件契约修改后，开发服务重新加载配置。
+
+共享项可以用 `{ import: './src/shared.ts', requiredVersion: false }` 提供本地源码。相对路径和绝对路径由 Rspack 解析。若配置或共享契约指定了版本范围，预检会提示无法验证本地文件的版本。可用 `requiredVersion: false` 覆盖继承的范围。对于 npm 包，关闭版本范围检查后仍会诊断缺失的安装版本。
+
+入口将业务启动移入动态导入。Vue 或 React 的导入放在 `bootstrap` 及其下游模块中：
+
+```js
+// src/index.js
+import('./bootstrap.js')
+```
+
+### 固定部署地址
+
+Host 可以使用 `remotes: { catalog: 'catalog@/suite/remotes/catalog/mf-manifest.json' }`，在 bootstrap 中执行 `await import('catalog/Panel')`。跨站 Remote 可使用包含协议和域名的完整地址。根路径包含 Host 的真实部署前缀。
+
+### 离线目录与本地联调
+
+通过 Host 配置把预构建产物组装到同一份交付目录。`bundleRemotes` 中的名称忽略大小写后必须唯一，且不能使用 `Object.prototype` 自有属性名或任意大小写的 `prototype`。运行 `ikaros inspect` 即可检查这些名称。
+
+下面的应用由 `/suite/` 提供。
+
+```js
+export default {
+  output: { base: '/suite/' },
+  federation: {
+    name: 'shell',
+    role: 'host',
+    sharedContract: { file: './shared.json' },
+    bundleRemotes: [{ name: 'catalog', from: { dir: '../catalog/dist' } }],
+  },
+}
+```
+
+若 Remote 来自 npm 包，可用 `from: { package: '@example/catalog' }`。包需将 `./mf-manifest.json` 导出到其产物目录内的清单，也可用 `subpath` 指定其他公开导出。组装器从该清单所在目录收集完整资源，并要求清单的 `metaData.publicPath` 为 `auto`。空字符串会让部分懒加载资源相对当前页面取址，在深层路由上加载失败。构建后将整个 Host 输出目录部署到同一站点。交付索引 `remotes-manifest.json` 位于 Host 的输出根目录，条目引用 `./remotes/catalog/mf-manifest.json`。
+
+组装时，Ikaros 读取 Remote 的 `mf-manifest.json`，检查两侧同名共享依赖的版本是否满足对方的 `requiredVersion`，并核对双方明确声明的 `singleton`。`strictVersionCheck: 'error'` 会在版本不兼容或有要求却无法验证时阻止发布索引。未指定版本范围、显式关闭范围以及只消费的一侧会跳过相应检查。此检查限于构建时选择的产物，运行时切换版本后仍需验证具体应用。
+
+同目录的 `federation-delivery.json` 记录来源类型、版本、共享检查结果、索引和逐文件 SHA-256。可在 CI 中留存，用于核对部署目录。报告可能包含内部包名和文件清单，按需决定是否对外提供。运行时继续只读取 `remotes-manifest.json`。
+
+部署方在 Host HTML 注入索引地址。访问深层路由时也使用这个挂载点：
+
+```html
+<meta name="remote-index" content="/suite/remotes-manifest.json" />
+```
+
+```js
+// src/bootstrap.js
+import { getInstance } from '@module-federation/enhanced/runtime'
+import { loadFederationIndex } from '@ikaros-cli/ikaros/federation'
+
+const indexURL = document.querySelector('[name="remote-index"]').content
+const host = getInstance((instance) => instance.name === 'shell')
+if (!host) throw new Error('找不到 shell 联邦实例')
+const remotes = await loadFederationIndex(indexURL)
+host.registerRemotes(remotes)
+const panel = await host.loadRemote('catalog/Panel')
+```
+
+索引相对入口以 fetch 后的最终响应地址解析。开发者可在本地配置中给同一个调用传入 `{ overrides: { catalog: 'http://localhost:3000/mf-manifest.json' } }`，启动该 Remote 的 `ikaros` 服务后刷新 Host。其他 Remote 仍使用交付索引。未集成索引的静态 Host 可用 Module Federation 官方 DevTools 切换生产者。
+
+首版支持 Rspack Web 应用及 Electron 通过 HTTP(S) 加载的 renderer。main 和 preload 独立构建。Vite 或库产物显式启用此配置会给出能力诊断；Electron 自定义协议和 `file://` 各自需要宿主提供可用的资源加载能力。
 
 ## CLI
 
@@ -54,13 +158,7 @@ pnpm exec ikaros build --mode release
 pnpm exec ikaros inspect -o ikaros.inspect.json
 ```
 
-迁移 v2 配置：
-
-```bash
-pnpm exec ikaros migrate-config --config ./ikaros.config.mjs
-pnpm exec ikaros migrate-config --config ./ikaros.config.mjs --write
-pnpm exec ikaros migrate-config --config ./ikaros.config.mjs --output ./ikaros.config.v3.mjs
-```
+v4 直接读取当前配置格式，已移除 `migrate-config` 命令和迁移 API。请使用 `bundle.rspack.experiments.transformImport` 配置按需导入。
 
 通用参数：
 
@@ -70,7 +168,7 @@ pnpm exec ikaros migrate-config --config ./ikaros.config.mjs --output ./ikaros.c
 | `-p, --platform <type>` | 平台，`web` 或 `desktopClient`      |
 | `-c, --config <file>`   | 指定配置文件                        |
 
-## v3 配置
+## 配置
 
 `defineConfig` 不要求写完整 schema。没有配置的字段会使用 CLI 内部默认值；只有需要改变默认行为时再写对应命名空间：
 
@@ -138,16 +236,17 @@ export default defineConfig({
 
 常见可配置命名空间：
 
-| 字段       | 用途                                      |
-| ---------- | ----------------------------------------- |
-| `app`      | 应用目标，例如 `target: 'mobile'`         |
-| `bundle`   | 选择 Rspack/Vite，并传入对应 adapter 配置 |
-| `source`   | define、alias、extensions                 |
-| `pages`    | 多页面 html 与 entry                      |
-| `dev`      | dev server 端口、代理、https、启用页面    |
-| `output`   | base、输出目录、source map、gzip、报告等  |
-| `library`  | 库模式                                    |
-| `electron` | desktopClient 平台配置                    |
+| 字段         | 用途                                      |
+| ------------ | ----------------------------------------- |
+| `app`        | 应用目标，例如 `target: 'mobile'`         |
+| `bundle`     | 选择 Rspack/Vite，并传入对应 adapter 配置 |
+| `federation` | 模块联邦容器、共享契约与交付              |
+| `source`     | define、alias、extensions                 |
+| `pages`      | 多页面 html 与 entry                      |
+| `dev`        | dev server 端口、代理、https、启用页面    |
+| `output`     | base、输出目录、source map、gzip、报告等  |
+| `library`    | 库模式                                    |
+| `electron`   | desktopClient 平台配置                    |
 
 配置函数：
 
@@ -282,7 +381,7 @@ export default defineConfig({
 安装可选包：
 
 ```bash
-pnpm add -D @ikaros-cli/ikaros-bundler-vite vite
+pnpm add -D @ikaros-cli/ikaros-bundler-vite@4 vite
 ```
 
 配置：
@@ -323,7 +422,7 @@ export default defineConfig({
 安装可选包：
 
 ```bash
-pnpm add -D @ikaros-cli/ikaros-platform-desktop-client electron
+pnpm add -D @ikaros-cli/ikaros-platform-desktop-client@4 electron
 ```
 
 运行：
@@ -341,25 +440,84 @@ desktopClient 平台生成三个 BuildPlan：
 | `electron-preload`  | `rspack`         |
 | `electron-renderer` | `bundle.adapter` |
 
-## Inspect
+开发时通过 `process.env.RENDERER_PORT` 读取渲染服务端口。v4 不再向 Electron 进程写入 `PORT`。
 
-`inspect` 使用与真实编译相同的配置流程，但不会启动 dev server 或 build：
+### 自定义主入口和预加载文件
 
-```bash
-pnpm exec ikaros inspect -o ikaros.inspect.json
+如果项目的 `package.json` 声明了 `"type": "module"`，可以给 CommonJS 产物指定 `.cjs` 后缀。将 `package.json` 的 `main` 和 BrowserWindow 的 preload 路径与产物对齐。
+
+```js
+export default {
+  source: { tsconfig: './tsconfig.json' },
+  dev: {
+    host: '127.0.0.1',
+    static: { directory: 'src/renderer/public', publicPath: '/public/' },
+  },
+  electron: {
+    main: { filename: 'main.cjs', externals: ['semver'] },
+    preload: {
+      entries: {
+        bridge: 'src/preload/index.ts',
+        loader: 'src/preload/loader.ts',
+      },
+      output: 'dist/electron/main',
+      filename: '[name].cjs',
+    },
+  },
+}
 ```
 
-输出包含：
+`filename` 是输出目录内的相对文件名，仅支持 `[name]` 占位符。主进程默认生成 `main.js`，每个 preload 默认生成 `[name].js`。主进程和 preload 各自的 `externals` 接受包名或正则表达式数组，由运行时通过 `require` 加载。打包应用时需包含相应依赖。
 
-- raw config
-- current config
-- normalized config
-- BuildPlan 列表
-- 每个 plan 的 bundler config
-- 插件 hook trace
-- plan provenance
-- adapter capability matrix 与启用但不支持的配置告警
-- env 与 watchdog 诊断
+`source.tsconfig` 指向 Rspack 解析路径别名所用的配置文件，支持绝对路径或相对应用目录的路径。`dev.host` 对 Rspack 和 Vite 均生效。`dev.static` 只设置 Rspack 开发服务的静态目录和挂载路径。生产构建可在 `electron.renderer.plugins` 中配置 CopyRspackPlugin。`electron.renderer.plugins` 和 `electron.renderer.loaders` 仅作用于 Rspack 渲染进程。Vite 渲染进程使用 `bundle.vite`。
+
+## Inspect
+
+`inspect` 和实际编译共用配置归一化、平台计划创建、插件修改及能力与联邦解析流程。它会加载配置和执行相关插件，不启动开发服务器或写出构建产物。
+
+```bash
+pnpm exec ikaros inspect --mode release -o ikaros.inspect.json
+pnpm exec ikaros inspect --mode release --explain output.base
+pnpm exec ikaros inspect --command server --explain dev.port
+pnpm exec ikaros inspect --diff development release
+pnpm exec ikaros inspect --mode release --redact -o summary.json
+```
+
+普通 `inspect` 默认将完整报告写入 `ikaros.inspect.json`。使用 `--explain`、`--diff` 或 `--redact` 时默认输出 JSON 到终端，指定 `-o` 后只写所选结果。
+
+### 按目标查配置来源
+
+例如部署前缀与预期不同，先看 `--explain output.base` 的 `defaultValue`、`userValue` 和 `normalizedValue`。`normalizedSource` 和 `reason` 说明这一步如何选值。`[Undefined]` 表示该阶段未设置。然后按 `plans[].id` 查看平台初值 `platformValue`、实际改变字段的插件与钩子 `changes`、最终计划值 `finalValue` 和原生配置 `mapping`。Rspack 使用 `output.publicPath`，Vite 使用 `base`。例如插件把前缀从 `/` 改成 `/suite/` 后，原生配置钩子仍可能将其改成 CDN 地址。`federationPublicPath` 是联邦计划推导出的值，真实清单要在构建后核对。
+
+可按点分路径查看 `app.target`、`bundle.adapter`、`output.sourceMap`、`source.alias.@`、`pages.index.entry`、`federation.role` 等字段，也可以直接给出最终计划中的路径。仅有已知映射的字段提供原生配置值。`--explain env.API_HOST` 的 `envSource` 标识环境文件、`process.env` 或 CLI。
+
+### 比较模式与分享结果
+
+`--diff` 依次加载同一命令的两个模式，按计划 ID 而非数组顺序比较。结果列出环境和来源、最终计划、打包器配置与插件名称的新增、移除和变更，省略原生插件的实例内部状态。`--diff` 不能与 `--mode`、`--explain` 同用。`--command` 默认为 `build`。模式名 `development` 本身不会切换到开发服务。
+
+完整报告、字段解释和差异可包含环境变量、绝对路径或配置中的凭据。对外分享时使用 `--redact`。该选项以固定字段生成摘要，省略配置值、环境变量名、原始诊断消息和自定义名称，用编号关联插件与自定义计划。与 `--diff` 同用时先比较真实值，再隐藏敏感内容，合并相同的脱敏路径与变化类型。该选项只处理 Ikaros 的报告，不处理配置脚本和第三方插件自行打印的日志，也不处理独立构建报告。
+
+```bash
+pnpm exec ikaros inspect --diff development release --redact -o changes.json
+pnpm exec ikaros inspect --explain output.base --redact -o base.json
+```
+
+### 构建分析
+
+要定位实际打包的模块、重复依赖和资产体积，在应用安装 `@rsdoctor/rspack-plugin@^1.6.5`，配置 `output: { report: true }`。先检查最终插件，再运行生产构建。下方命令使用仓库验证过的 Rsdoctor 1.6.5 和 POSIX shell。
+
+```bash
+pnpm exec ikaros inspect --mode release --explain output.report
+CI=true RSDOCTOR_OUTPUT=json pnpm exec ikaros build --mode release
+```
+
+Rspack 构建的 `reportPlugin` 应显示 `RsdoctorRspackPlugin`。上述构建将 [Rsdoctor JSON 报告](https://rsdoctor.rs/config/options/output)写到输出目录的 `rsdoctor-data.json`，其中包含构建环境和依赖信息。Vite 构建使用 `ikaros:vite-build` 生成 `ikaros-report.json`。开发服务不会生成上述构建报告。
+
+### 完整报告与测试 API
+
+完整报告的 `schemaVersion` 为 `1`。配置演变可依次读取 `rawConfig`（通过 schema 校验）、`currentConfig`、`normalizedConfig` 和 `buildPlans`。以计划 ID 为键读取 `bundlerConfigs` 与 `diagnostics` 下的 `planBundlers`、`planBundlerPluginNames`、`planCapabilities`、`planProvenance`、`planDiagnostics`。不支持联邦的计划可能没有对应的打包器配置。插件执行记录见 `diagnostics.pluginTraces`，环境和监听信息见 `diagnostics.env`、`diagnostics.watch`。v4 已移除单计划的 `bundlerConfig` 和 `diagnostics.bundlerPluginNames`。
+
+`@ikaros-cli/ikaros/testing` 导出 `inspectConfig`、`InspectConfigParams`、`InspectConfigResult`、`SerializedBuildPlan` 和 `InspectExplanation` 等 API。默认在内存中返回完整报告，传入 `explain` 会附加 `explanation`。可调用 `redactInspectReport(report)` 生成摘要，或用 `diffInspectReports(before, after, true)` 生成脱敏差异。加载不同模式时请顺序调用，确保环境清理完成。
 
 ## 插件
 
@@ -442,32 +600,13 @@ import type { BuildPlan, BundlerAdapter } from '@ikaros-cli/ikaros/adapter'
 
 公开入口：
 
-| 入口                         | 用途                           |
-| ---------------------------- | ------------------------------ |
-| `@ikaros-cli/ikaros`         | 常用用户 API                   |
-| `@ikaros-cli/ikaros/config`  | 配置与迁移工具                 |
-| `@ikaros-cli/ikaros/plugin`  | 插件作者 API                   |
-| `@ikaros-cli/ikaros/adapter` | optional adapter/platform 契约 |
-| `@ikaros-cli/ikaros/testing` | 测试辅助                       |
+| 入口                            | 用途                           |
+| ------------------------------- | ------------------------------ |
+| `@ikaros-cli/ikaros`            | 常用用户 API                   |
+| `@ikaros-cli/ikaros/config`     | 配置函数与类型                 |
+| `@ikaros-cli/ikaros/plugin`     | 插件作者 API                   |
+| `@ikaros-cli/ikaros/adapter`    | optional adapter/platform 契约 |
+| `@ikaros-cli/ikaros/testing`    | 测试辅助                       |
+| `@ikaros-cli/ikaros/federation` | 浏览器端加载交付索引           |
 
-## v2 到 v3 字段映射
-
-| v2 字段                      | v3 字段               |
-| ---------------------------- | --------------------- |
-| `target`                     | `app.target`          |
-| `quiet`                      | `log.level = 'quiet'` |
-| `bundler`                    | `bundle.adapter`      |
-| `define`                     | `source.define`       |
-| `resolve.alias`              | `source.alias`        |
-| `resolve.extensions`         | `source.extensions`   |
-| `enablePages`                | `dev.pages`           |
-| `server`                     | `dev`                 |
-| `build.base`                 | `output.base`         |
-| `build.outDirName`           | `output.dir`          |
-| `build.outReport`            | `output.report`       |
-| `build.dependencyCycleCheck` | `output.checkCycles`  |
-| `rspack`                     | `bundle.rspack`       |
-| `rspack.cdnOptions`          | `bundle.rspack.cdn`   |
-| `vite`                       | `bundle.vite`         |
-
-旧字段会被 v3 schema 拒绝，并输出迁移建议。
+自定义平台可从 `@ikaros-cli/ikaros/adapter` 导入 `createBuildPlan`。手工创建的计划必须提供 `app.target` 和 `log.level`。
