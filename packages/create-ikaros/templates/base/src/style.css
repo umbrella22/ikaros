@@ -1,0 +1,150 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+
+main {
+  --paper: #fcf8ee;
+  --ink: #123844;
+  --accent: #de501e;
+  --sun: #ffac57;
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100svh;
+  background: var(--paper);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: row-reverse;
+  padding: 2rem;
+  gap: 3vw;
+}
+
+.night main,
+main.night {
+  --paper: #0c2936;
+  --ink: #fff8e9;
+  --accent: #ffb275;
+  --sun: #f6eac3;
+}
+
+.sky {
+  width: min(43vw, 32rem);
+  aspect-ratio: 8 / 7;
+  position: relative;
+}
+
+.sky::before,
+.sky::after {
+  content: '';
+  position: absolute;
+}
+
+.sky::before {
+  background: var(--sun);
+  width: 64%;
+  aspect-ratio: 1;
+  top: 8%;
+  left: 20%;
+  border-radius: 50%;
+}
+
+.sky::after {
+  inset: 0;
+  background: url('./wing.svg') center / contain no-repeat;
+}
+
+.stack,
+code {
+  font-family: ui-monospace, 'Courier New', monospace;
+}
+
+.stack {
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 0.875rem;
+  letter-spacing: 0.12em;
+}
+
+h1 {
+  font-size: clamp(4.5rem, 10vw, 8.5rem);
+  line-height: 1;
+  margin: 0 0 1.5rem;
+  letter-spacing: -0.045em;
+}
+
+h1::after {
+  content: '.';
+  color: var(--accent);
+}
+
+code {
+  font-weight: bold;
+}
+
+.actions {
+  margin-top: 2rem;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+button,
+a {
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+button {
+  color: var(--paper);
+  background: var(--ink);
+  padding: 0.85rem 1.35rem;
+  border: none;
+  border-radius: 100px;
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.3em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  main,
+  .sky::before,
+  .sky::after,
+  button {
+    transition:
+      background-color 0.35s,
+      color 0.35s,
+      transform 0.35s;
+  }
+  .night .sky::after {
+    transform: translate(2%, -3%);
+  }
+  button:hover {
+    transform: translateY(-2px);
+  }
+}
+
+@media (max-width: 720px) {
+  main {
+    flex-direction: column;
+    text-align: center;
+    padding: 1.25rem;
+  }
+  .sky {
+    width: min(82vw, 38vh);
+  }
+  .actions {
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+}

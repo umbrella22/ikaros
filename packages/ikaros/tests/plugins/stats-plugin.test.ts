@@ -113,6 +113,18 @@ describe('StatsPlugin', () => {
     expect(getTableInfo(stats)).toBeUndefined()
   })
 
+  it.each([
+    ['::1', 'http://[::1]:3000/'],
+    ['127.0.0.1', 'http://127.0.0.1:3000/'],
+    ['app.test', 'http://app.test:3000/'],
+  ])('只展示开发服务实际绑定的地址 %s', (host, expected) => {
+    const plugin = new StatsPlugin()
+    Object.assign(plugin, {
+      compiler: { options: { devServer: { host, port: 3000 } } },
+    })
+    expect(plugin['getHostList']()).toEqual([expected])
+  })
+
   it('compiler 关闭时应恢复终端光标', () => {
     const shutdownTap = vi.fn()
     const compiler = {
@@ -162,12 +174,23 @@ describe('StatsPlugin', () => {
         },
       },
       __internal__registerBuiltinPlugin: vi.fn(),
-    } as never
+    }
 
-    new StatsPlugin().apply(compiler)
+    new StatsPlugin().apply(compiler as never)
 
     const shutdownDone = shutdownIntercept.mock.calls[0][0].done
 
     expect(() => shutdownDone()).not.toThrow()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      compiler.hooks.done.intercept.mock.calls[0][0].call({
+        toJson: () => ({ assets: [] }),
+      })
+      shutdownDone()
+      expect(log).not.toHaveBeenCalledWith(undefined)
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('success'))
+    } finally {
+      log.mockRestore()
+    }
   })
 })

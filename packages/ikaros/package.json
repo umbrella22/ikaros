@@ -1,6 +1,6 @@
 {
   "name": "@ikaros-cli/ikaros",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Rspack-first build tool with inspectable build plans, Electron orchestration and Module Federation delivery.",
   "type": "module",
   "publishConfig": {

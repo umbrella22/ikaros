@@ -7,6 +7,7 @@ import {
   Stats,
 } from '@rspack/core'
 import chalk from 'chalk'
+import { isIPv6 } from 'node:net'
 import os from 'node:os'
 import prettyBytes from 'pretty-bytes'
 import EasyTable from 'easy-table'
@@ -216,9 +217,7 @@ export default class StatsPlugin implements RspackPluginInstance {
     const userHttps =
       devServer.server === 'https' || typeof devServer.server === 'object'
 
-    let hosts: string[] = []
     let urlPath = ''
-    const networks = Object.values(os.networkInterfaces())
 
     if (plan) {
       urlPath = plan.output.base
@@ -228,51 +227,43 @@ export default class StatsPlugin implements RspackPluginInstance {
 
       const firstPage = Object.keys(plan.entries)[0]
       if (firstPage && firstPage !== 'index') {
-        urlPath = path.join(urlPath, `${firstPage}.html`)
+        urlPath = path.posix.join(urlPath, `${firstPage}.html`)
       } else if (!urlPath.endsWith('/')) {
         urlPath += '/'
       }
     }
 
-    for (const item of networks) {
-      const { address } = item?.find((net) => net.family === 'IPv4') || {}
-      if (!address) continue
-      hosts.push(address)
+    const host = devServer.host
+    const protocol = userHttps ? 'https' : 'http'
+    const url = (address: string) => {
+      const authority = isIPv6(address) ? '[' + address + ']' : address
+      return new URL(urlPath, `${protocol}://${authority}:${userPort}`).href
     }
 
-    hosts.sort((a, b) => {
-      const as = a.split('.')
-      const bs = b.split('.')
-      for (const [i] of as.entries()) {
-        if (as[i] === bs[i]) continue
-        return Number(bs[i]) - Number(as[i])
-      }
-      return 0
-    })
-
-    const localIndex = hosts.indexOf('127.0.0.1')
-    if (localIndex !== -1) {
-      hosts.splice(localIndex, 1)
-      hosts.unshift('localhost')
+    if (
+      host &&
+      host !== '0.0.0.0' &&
+      host !== '::' &&
+      !/^local-ip(v[46])?$/.test(host)
+    ) {
+      return [url(host)]
     }
 
-    hosts = hosts.map((item) => {
-      if (userHttps) {
-        item = `https://${item}`
-        if (userPort !== 443) {
-          item = item + ':' + userPort
-        }
-      } else {
-        item = 'http://' + item
-        if (userPort !== 80) {
-          item = item + ':' + userPort
-        }
+    const ipv6 = host === '::' || host === 'local-ipv6'
+    const localOnly = host?.startsWith('local-ip')
+    const addresses = new Set<string>()
+    for (const network of Object.values(os.networkInterfaces())) {
+      for (const net of network ?? []) {
+        if (net.family !== (ipv6 ? 'IPv6' : 'IPv4')) continue
+        if (localOnly && net.internal) continue
+        if (net.family === 'IPv6' && net.scopeid) continue
+        addresses.add(net.address)
       }
-      const url = new URL(urlPath, item)
-      return url.href
-    })
-
-    return hosts
+    }
+    const loopback = ipv6 ? '::1' : '127.0.0.1'
+    const hosts = [...addresses].filter((address) => address !== loopback)
+    if (addresses.has(loopback)) hosts.unshift(host ? loopback : 'localhost')
+    return hosts.map(url)
   }
 
   /**
@@ -365,6 +356,7 @@ export default class StatsPlugin implements RspackPluginInstance {
         statsJson = stats.toJson({
           preset: 'normal',
           colors: true,
+          assets: true,
           assetsSort: 'size',
           logging: 'warn',
           loggingTrace: false,
@@ -401,8 +393,11 @@ export default class StatsPlugin implements RspackPluginInstance {
             console.log()
           }
 
-          console.log(this.getTableInfo(statsJson))
-          console.log()
+          const table = this.getTableInfo(statsJson)
+          if (table) {
+            console.log(table)
+            console.log()
+          }
         }
 
         console.log(this.getEndTips(statsJson, this.getCurrentEndCompileTime()))

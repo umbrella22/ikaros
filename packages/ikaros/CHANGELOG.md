@@ -1,5 +1,11 @@
 # @ikaros-cli/ikaros
 
+## 4.0.1 (2026-12-31)
+
+- 跟踪批量钩子重命名与换序前的计划，保留 `inspect --explain` 的平台初值和真实修改来源。
+- `inspect --diff` 忽略构建计划里原生插件的实例状态，保留插件名称与普通配置差异。
+- 按开发服务绑定的地址展示访问入口，支持 IPv6。无可展示资产时跳过空表格。
+
 ## [3.3.1](https://github.com/umbrella22/ikaros/compare/@ikaros-cli/ikaros@v3.3.0...@ikaros-cli/ikaros@v3.3.1) (2026-09-28)
 
 

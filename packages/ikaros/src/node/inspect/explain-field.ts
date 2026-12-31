@@ -244,7 +244,7 @@ export function createFieldExplanation(field: string) {
       return readField(config, 'quiet') ? 'quiet' : 'normal'
     return serializeConfig(readField(config, normalizedPath))
   }
-  const changes: (FieldChange & { planId?: string })[] = []
+  const changes: (FieldChange & { planId?: string | symbol })[] = []
   // Each individual waterfall can rename its plan repeatedly. Its position
   // stays fixed from the end of modifyBuildPlans until adapter dispatch.
   const groupIds: string[] = []
@@ -257,16 +257,25 @@ export function createFieldExplanation(field: string) {
     modifyRspackConfig: spec.rspack,
     modifyViteConfig: spec.vite,
   }
-  const initial = new Map<string, SerializedInspectValue>()
+  // Batch taps can rename, reorder or replace plans. Keep a stable history
+  // key across taps, independent of the public id at either end.
+  let histories = new Map<string, symbol>()
+  const initial = new Map<symbol, SerializedInspectValue>()
   let userValue: SerializedInspectValue = serializeConfig(undefined)
 
   function planValues(plans: unknown) {
-    const values = new Map<string, SerializedInspectValue>()
+    const values = new Map<
+      string,
+      { plan: unknown; value: SerializedInspectValue }
+    >()
     if (Array.isArray(plans)) {
       for (const plan of plans) {
         const id = readField(plan, 'id')
         if (typeof id === 'string')
-          values.set(id, serializeConfig(readField(plan, planPath)))
+          values.set(id, {
+            plan,
+            value: serializeConfig(readField(plan, planPath)),
+          })
       }
     }
     return values
@@ -282,7 +291,7 @@ export function createFieldExplanation(field: string) {
         path: string,
         from: SerializedInspectValue,
         to: SerializedInspectValue,
-        id?: string,
+        id?: string | symbol,
       ) => {
         if (!isDeepStrictEqual(from, to))
           changes.push({
@@ -296,15 +305,35 @@ export function createFieldExplanation(field: string) {
       }
       if (hook === 'modifyBuildPlans') {
         const previous = planValues(before)
+        const byObject = new Map(
+          [...previous].map(([id, item]) => [item.plan, id]),
+        )
         return (after) => {
-          for (const [id, next] of planValues(after)) {
+          const next = planValues(after)
+          const retained = new Set([...next.values()].map((item) => item.plan))
+          const updated = new Map<string, symbol>()
+          for (const [id, item] of next) {
+            const priorId =
+              byObject.get(item.plan) ??
+              (previous.size === 1 && next.size === 1
+                ? previous.keys().next().value
+                : retained.has(previous.get(id)?.plan)
+                  ? undefined
+                  : id)
+            const prior =
+              priorId === undefined ? undefined : previous.get(priorId)
+            const key =
+              (priorId === undefined ? undefined : histories.get(priorId)) ??
+              Symbol(id)
+            updated.set(id, key)
             record(
               planPath,
-              previous.has(id) ? previous.get(id)! : serializeConfig(undefined),
-              next,
-              id,
+              prior ? prior.value : serializeConfig(undefined),
+              item.value,
+              key,
             )
           }
+          histories = updated
         }
       }
       const path = hookPaths[hook]
@@ -320,6 +349,8 @@ export function createFieldExplanation(field: string) {
 
   function planChanges(groupId: string, finalId: string): FieldChange[] {
     return changes.flatMap(({ planId, ...change }) => {
+      if (change.hook === 'modifyBuildPlans')
+        return planId === histories.get(groupId) ? [change] : []
       const native =
         change.hook === 'modifyRspackConfig' ||
         change.hook === 'modifyViteConfig'
@@ -333,7 +364,11 @@ export function createFieldExplanation(field: string) {
       userValue = serializeConfig(readField(input, field))
     },
     platformPlans(plans: BuildPlan[]) {
-      for (const [id, value] of planValues(plans)) initial.set(id, value)
+      for (const [id, { value }] of planValues(plans)) {
+        const key = Symbol(id)
+        histories.set(id, key)
+        initial.set(key, value)
+      }
     },
     finish(
       plans: BuildPlan[],
@@ -367,14 +402,16 @@ export function createFieldExplanation(field: string) {
         plans: plans.map((plan, index) => {
           const { id, bundler } = plan
           const groupId = groupIds[index] ?? id
+          const key = histories.get(groupId)
           const path = spec[bundler]
           const config = configs[id]
           const result: InspectExplanation['plans'][number] = {
             id,
             bundler,
-            platformValue: initial.has(groupId)
-              ? initial.get(groupId)!
-              : serializeConfig(undefined),
+            platformValue:
+              key && initial.has(key)
+                ? initial.get(key)!
+                : serializeConfig(undefined),
             changes: planChanges(groupId, id),
             finalValue: serializeConfig(readField(plan, planPath)),
           }

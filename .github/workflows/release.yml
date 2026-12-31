@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - '@ikaros-cli/**'
+      - 'create-ikaros@v*'
 
 permissions:
   contents: read

@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.1 (2026-12-31)
+
+- 与 Ikaros 4.0.1 同步发布，验证 Vue 3 的 JS、TS 模板、生产构建与开发服务。插件 API 和 Vue 版本要求保持不变。
+
 ## [3.3.0](https://github.com/umbrella22/ikaros/compare/@ikaros-cli/plugin-vue@v3.2.1...@ikaros-cli/plugin-vue@v3.3.0) (2026-09-28)
 
 

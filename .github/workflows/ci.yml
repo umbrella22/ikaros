@@ -56,5 +56,6 @@ jobs:
       - name: Framework and federation browser integration
         run: |
           pnpm exec playwright-core install --with-deps --only-shell chromium
+          pnpm test:create:consumer
           pnpm test:framework:browser
           pnpm test:federation:browser

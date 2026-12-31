@@ -1,0 +1,39 @@
+{
+  "name": "create-ikaros",
+  "version": "4.0.1",
+  "description": "Scaffold an Ikaros Web app with vanilla JS, Vue or React and optional TypeScript",
+  "type": "module",
+  "license": "MIT",
+  "author": "sky <https://github.com/umbrella22>",
+  "homepage": "https://github.com/umbrella22/ikaros/tree/master/packages/create-ikaros",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/umbrella22/ikaros.git",
+    "directory": "packages/create-ikaros"
+  },
+  "bugs": {
+    "url": "https://github.com/umbrella22/ikaros/issues"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "bin": {
+    "create-ikaros": "dist/index.mjs"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.9.1"
+  }
+}

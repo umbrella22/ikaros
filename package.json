@@ -13,6 +13,7 @@
     "upgrade": "pnpm up -r && pnpm up -r -w",
     "lint:fix": "eslint \"packages/**/*.{js,jsx,ts,tsx,vue}\" --fix && prettier --write \"packages/**/*.{js,jsx,ts,tsx,vue}\"",
     "test:contracts:consumer": "node --test scripts/contracts-consumer.test.mjs",
+    "test:create:consumer": "node --test scripts/create-consumer.test.mjs",
     "test:framework:browser": "node --test scripts/framework-browser.test.mjs",
     "test:diagnostics": "pnpm --package=@rstest/core@1.0.0 dlx rstest run --globals --include scripts/diagnostics.test.mjs",
     "test:federation:browser": "node --test scripts/federation-browser.test.mjs",

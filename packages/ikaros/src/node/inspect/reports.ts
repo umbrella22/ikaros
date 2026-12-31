@@ -23,7 +23,30 @@ function planNames() {
 }
 
 function plansById(report: InspectConfigResult) {
-  return Object.fromEntries(report.buildPlans.map((plan) => [plan.id, plan]))
+  return Object.fromEntries(
+    report.buildPlans.map((plan) => {
+      // Only filter native plugin slots. A user-defined "plugins" field in
+      // source.define or a loader's options is still part of the configuration.
+      const copy = { ...plan }
+      for (const [section, keys] of [
+        ['adapterOptions', ['rspack', 'vite']],
+        ['electron', ['main', 'preload', 'renderer']],
+      ] as const) {
+        const value = plan[section]
+        if (!isRecord(value)) continue
+        const options = { ...value }
+        copy[section] = options
+        for (const key of keys) {
+          if (!Object.hasOwn(options, key)) continue
+          const config = comparableConfig(options[key])
+          if (key === 'vite' && isRecord(config) && isRecord(config.config))
+            config.config = comparableConfig(config.config)
+          options[key] = config
+        }
+      }
+      return [plan.id, copy]
+    }),
+  )
 }
 
 // A shareable report is an allowlist projection. Arbitrary key names, plugin

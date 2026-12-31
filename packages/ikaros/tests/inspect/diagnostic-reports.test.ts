@@ -60,6 +60,39 @@ it.each([
   })
 })
 
+it.each([
+  "plans[0].id = 'client'",
+  "return plans.map(plan => ({ ...plan, id: 'client' }))",
+])(
+  'keeps the platform value and actual author through a batch rename: %s',
+  async (rename) => {
+    await write(`{ plugins: [
+    {name: 'deploy', setup(api) { api.modifyBuildPlans(plans => {plans[0].output.base = '/suite/'}) }},
+    {name: 'rename', setup(api) { api.modifyBuildPlans(plans => { ${rename} }) }},
+  ]}`)
+    const { explanation } = await inspect('output.base')
+    expect(explanation?.plans[0]).toMatchObject({
+      id: 'client',
+      platformValue: '/',
+      finalValue: '/suite/',
+      changes: [{ plugin: 'deploy', before: '/', after: '/suite/' }],
+    })
+  },
+)
+
+it('keeps histories separate when a batch swaps ids and reorders plans', async () => {
+  await write(`{plugins: [{name: 'split', setup(api) {
+    api.modifyBuildPlans(([plan]) => ['a','b'].map(id => ({...plan, id, output:{...plan.output,base:'/'+id+'/'}})))
+  }}, {name:'swap', setup(api) {
+    api.modifyBuildPlans(plans => { plans[0].id = 'b'; plans[1].id = 'a'; plans.reverse() })
+  }}]}`)
+  const { explanation } = await inspect('output.base')
+  expect(explanation?.plans).toMatchObject([
+    { id: 'a', changes: [{ plugin: 'split', after: '/b/' }] },
+    { id: 'b', changes: [{ plugin: 'split', after: '/a/' }] },
+  ])
+})
+
 it('keeps plan histories separate across replacements and multiple renames', async () => {
   await write(`{ plugins: [
     {name:'fan-out', setup(api){
@@ -145,6 +178,43 @@ it('uses actual environment sources and cleans up even on invalid field selectio
     /Invalid inspect field/,
   )
   expect(process.env.IKAROS_TEMP_VALUE).toBeUndefined()
+})
+
+it('ignores native plugin state in plans without hiding plugin names or user data', async () => {
+  await write(
+    `{bundle:{rspack:{plugins:[{ name:'sample', apply(){}, runId:'a' }]}}}`,
+  )
+  const before = await inspect()
+  const after = structuredClone(before)
+  const plan = after.buildPlans[0]
+  const options = plan.adapterOptions as {
+    rspack: { plugins: { runId: string }[] }
+  }
+  options.rspack.plugins[0].runId = 'b'
+  for (const report of [before, after]) {
+    const plugins = [{ runId: report === before ? 'a' : 'b' }]
+    report.buildPlans[0].electron = {
+      renderer: { plugins },
+      main: { plugins },
+      preload: { plugins },
+    }
+    Object.assign(report.buildPlans[0].adapterOptions as object, {
+      vite: { plugins, config: { plugins } },
+    })
+  }
+  expect(diffInspectReports(before, after).changes).toEqual([])
+  expect(options.rspack.plugins[0].runId).toBe('b')
+  after.diagnostics.planBundlerPluginNames.web.push('newPlugin')
+  Object.assign(plan.source as object, { define: { plugins: 'public' } })
+  const paths = diffInspectReports(before, after).changes.map(
+    (item) => item.path,
+  )
+  expect(paths.some((path) => path.startsWith('bundlerPlugins.web.'))).toBe(
+    true,
+  )
+  expect(
+    paths.some((path) => path.startsWith('buildPlans.web.source.define')),
+  ).toBe(true)
 })
 
 it('compares by plan id and keeps private keys, messages and values out of summaries', async () => {

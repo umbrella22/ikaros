@@ -9,6 +9,25 @@
 | 用 Rspack 构建 Electron 的 main、preload 和 renderer            | [electron-vue-template](https://github.com/umbrella22/electron-vue-template)   |
 | 按目标排查构建配置，编排 Electron 三端，或校验并交付离线 Remote | [ikaros](https://github.com/umbrella22/ikaros)                                 |
 
+## 创建 Web 项目
+
+使用 Node.js 24 或更高版本。运行下面的命令可以依次选择项目目录、原生 Web / Vue 3 / React 和 JavaScript / TypeScript。
+
+```bash
+npm create ikaros@latest
+```
+
+也可以直接指定模板。例如创建 Vue 3 + TypeScript 项目并启动开发服务。
+
+```bash
+npm create ikaros@latest my-app -- --template vue-ts
+cd my-app
+npm install
+npm run dev
+```
+
+六个模板分别为 `vanilla`、`vanilla-ts`、`vue`、`vue-ts`、`react` 和 `react-ts`，默认使用 Rspack。在已构建的仓库根目录也可以运行 `node packages/create-ikaros/dist/index.mjs my-app --template vue-ts`。详见 [create-ikaros](packages/create-ikaros/readme.md)。
+
 ## 从一份构建计划开始
 
 在已安装 ikaros 的项目中，执行以下命令即可检查生产构建配置，无需启动服务或写出构建产物。
@@ -108,6 +127,7 @@ Rspack 已验证 Sass 1.70.0、1.107.1 和 2.2.0。两种 Sass 共存时默认�
 | ------------------------------ | ------------------------------------------------------------------------------------------- |
 | `pnpm test:diagnostics`        | 使用隔离的 Rstest 1.0.0 执行 CLI 测试，核对字段来源、模式差异、脱敏结果和 Rsdoctor 资产数据 |
 | `pnpm test:contracts:consumer` | 打包五个 v4 包，在独立 ESM 项目中检查类型、三端计划及 v3.5 适配器拒绝路径                   |
+| `pnpm test:create:consumer`    | 打包脚手架，在独立目录安装六套模板，检查构建计划、类型、生产构建和 Chromium 交互            |
 | `pnpm test:styles:consumer`    | npm、pnpm 和独立锁文件下的样式编译                                                          |
 | `pnpm test:framework:browser`  | Chromium 加载 React 18、React 19、Vue 3 及混合框架的生产包，验证挂载和交互                  |
 | `pnpm test:federation:browser` | 真实 Host 与 Remote 的共享实例、版本切换、交付报告、拒绝不兼容版本和桌面预检                |
@@ -116,6 +136,6 @@ Rstest 通过 `pnpm dlx` 单独运行，首次使用和独立消费测试需要�
 
 ## 发布
 
-每个 npm 包使用独立的 Git tag，格式为 `<包名>@v<package.json 中的版本>`。合入 master 并通过 CI 后，将对应 tag 指向已验证的提交并单独推送。例如核心包 4.0.0 对应 `@ikaros-cli/ikaros@v4.0.0`。
+每个 npm 包使用独立的 Git tag，格式为 `<包名>@v<package.json 中的版本>`。合入 master 并通过 CI 后，将对应 tag 指向已验证的提交并单独推送。例如核心包 4.0.1 对应 `@ikaros-cli/ikaros@v4.0.1`，脚手架对应 `create-ikaros@v4.0.1`。
 
 [Release](.github/workflows/release.yml) 校验包和版本，再调用 [Rescue Publish](.github/workflows/rescue.yml) 从该 tag 构建、通过 npm Trusted Publishing 发布并创建 GitHub Release。确认第二个工作流成功，并在 npm 核对版本。修改分支本身不会发包。
